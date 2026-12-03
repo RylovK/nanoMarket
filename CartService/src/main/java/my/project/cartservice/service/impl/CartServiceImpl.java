@@ -5,10 +5,13 @@ import lombok.extern.slf4j.Slf4j;
 import my.project.cartservice.dto.CartUpdateRequest;
 import my.project.cartservice.dto.ProductAvailabilityDTO;
 import my.project.cartservice.entity.Cart;
+import my.project.cartservice.exception.InsufficientStockException;
+import my.project.cartservice.exception.ProductNotFoundException;
 import my.project.cartservice.repository.CartRepository;
 import my.project.cartservice.service.CartService;
-import my.project.cartservice.service.ProductFeignClient;
+import my.project.cartservice.service.ProductClient;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.time.LocalDateTime;
 
@@ -18,7 +21,7 @@ import java.time.LocalDateTime;
 public class CartServiceImpl implements CartService {
 
     private final CartRepository cartRepository;
-    private final ProductFeignClient productFeignClient;
+    private final ProductClient productClient;
 
     public Cart getCart(Long cartId) {
         log.info("Getting cart with id: {}", cartId);
@@ -31,15 +34,11 @@ public class CartServiceImpl implements CartService {
 
     public void updateCart(CartUpdateRequest request) {
         Long productId = request.productId();
-        ProductAvailabilityDTO product = productFeignClient.getProductAvailability(productId);
+        ProductAvailabilityDTO product = getProductAvailability(productId);
 
-        if (product == null) {
-            log.error("Product not found");
-            throw new IllegalArgumentException("Product not found: " + productId);
-        }
         if (request.quantity() > product.quantity()) {
-            log.warn("Quantity is greater than product stock");
-            throw new IllegalArgumentException("Not enough stock for product: " + productId);
+            log.warn("Requested quantity {} of product {} is greater than stock {}", request.quantity(), productId, product.quantity());
+            throw new InsufficientStockException(productId, request.quantity(), product.quantity());
         }
 
         Cart cart = getCart(request.cartId());
@@ -53,6 +52,14 @@ public class CartServiceImpl implements CartService {
         cart.setLastUpdated(LocalDateTime.now());
         log.info("Updating cart {}", cart);
         cartRepository.save(cart);
+    }
+
+    private ProductAvailabilityDTO getProductAvailability(Long productId) {
+        try {
+            return productClient.getProductAvailability(productId);
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new ProductNotFoundException(productId);
+        }
     }
 
     public void clearCart(Long cartId) {

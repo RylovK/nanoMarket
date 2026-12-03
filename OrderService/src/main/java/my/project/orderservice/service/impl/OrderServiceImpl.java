@@ -1,10 +1,10 @@
 package my.project.orderservice.service.impl;
 
-import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import my.project.orderservice.dto.*;
 import my.project.orderservice.entity.OrderEntity;
+import my.project.orderservice.exception.OrderNotFoundException;
 import my.project.orderservice.mapper.OrderMapper;
 import my.project.orderservice.repository.OrderRepository;
 import my.project.orderservice.service.OrderService;
@@ -35,7 +35,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public OrderDTO getOrderById(UUID orderId) {
         return orderMapper.toOrderDTO(orderRepository.findById(orderId)
-                .orElseThrow(EntityNotFoundException::new));
+                .orElseThrow(() -> new OrderNotFoundException(orderId)));
     }
 
     @Override
@@ -49,7 +49,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderDTO updateOrderStatus(UUID orderId, OrderEntity.Status newStatus) {
         OrderEntity orderEntity = orderRepository.findById(orderId)
-                .orElseThrow(EntityNotFoundException::new);
+                .orElseThrow(() -> new OrderNotFoundException(orderId));
         orderEntity.setStatus(newStatus);
         //TODO: add logic for statuses processing(message sending?)
         return orderMapper.toOrderDTO(orderRepository.save(orderEntity));

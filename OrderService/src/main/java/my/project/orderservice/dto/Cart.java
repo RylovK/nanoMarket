@@ -1,23 +1,17 @@
 package my.project.orderservice.dto;
 
-import lombok.Getter;
-import lombok.Setter;
-
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Represents a shopping cart, containing a unique identifier,
- * a map of product items (with their quantities), and the last updated timestamp.
+ * Shopping cart as returned by the Cart Service: a unique identifier,
+ * a map of product items (product id to quantity), and the last updated timestamp.
+ *
+ * @param items product id to quantity, never {@code null}
  */
-@Getter
-@Setter
-public class Cart {
+public record Cart(Long id, Map<Long, Integer> items, LocalDateTime lastUpdated) {
 
-    private Long id;
-
-    private Map<Long, Integer> items = new HashMap<>();
-
-    private LocalDateTime lastUpdated = LocalDateTime.now();
+    public Cart {
+        items = items == null ? Map.of() : Map.copyOf(items);
+    }
 }

@@ -42,11 +42,11 @@ public class CategoryServiceImpl implements CategoryService {
     @Transactional
     @Override
     public CategoryDTO createCategory(CategoryDTO categoryDTO) {
-        log.debug("Creating category: {} with parent: {}", categoryDTO.getName(), categoryDTO.getParentId());
+        log.debug("Creating category: {} with parent: {}", categoryDTO.name(), categoryDTO.parentId());
         Category category = categoryMapper.toEntity(categoryDTO);
 
-        if (categoryDTO.getParentId() != null) {
-            Category parentCategory = categoryRepository.findById(categoryDTO.getParentId()).orElseThrow(CategoryNotFoundException::new);
+        if (categoryDTO.parentId() != null) {
+            Category parentCategory = categoryRepository.findById(categoryDTO.parentId()).orElseThrow(CategoryNotFoundException::new);
             category.setParent(parentCategory);
             log.info("Category mapped: {} with parent: {}", category.getName(), category.getParent().getName());
         }

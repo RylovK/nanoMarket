@@ -24,7 +24,7 @@ public class CategoryValidator implements Validator {
     @Override
     public void validate(Object target, Errors errors) {
         CategoryDTO category = (CategoryDTO) target;
-        Optional<Category> founded = categoryRepository.findByName(category.getName());
+        Optional<Category> founded = categoryRepository.findByName(category.name());
         if (founded.isPresent()) {
             errors.rejectValue("name", "duplicate", "Category name already exists");
         }

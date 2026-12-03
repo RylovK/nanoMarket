@@ -24,7 +24,7 @@ public class ProductValidator implements Validator {
     @Override
     public void validate(Object target, Errors errors) {
         ProductDTO productDTO = (ProductDTO) target;
-        Optional<Product> founded = productRepository.findByNameAndDescription(productDTO.getName(), productDTO.getDescription());
+        Optional<Product> founded = productRepository.findByNameAndDescription(productDTO.name(), productDTO.description());
         if (founded.isPresent()) {
             errors.rejectValue("description", "duplicate", "Product with this name and description already exists");
         }

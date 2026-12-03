@@ -15,7 +15,7 @@ The system based on Spring Cloud framework and consists of the following service
 ## Technologies
 
 The project utilizes the following technologies and tools:
-- **Languages and Frameworks**: Java, Spring Boot, Spring Data, Spring Cloud.
+- **Languages and Frameworks**: Java 25, Spring Boot 4, Spring Data, Spring Cloud (HTTP Service Clients for inter-service calls).
 - **Containerization**: Docker, Docker Compose.
 - **Monitoring and Resilience**: Actuator, Resilience4j.
 - **Data Storage**: PostgreSQL, Redis, MinIO.
