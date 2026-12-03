@@ -9,11 +9,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Common CRUD implementation (template method): subclasses provide the filter {@link Specification},
- * the "not found" exception and, if needed, hooks for validation and resolving references.
+ * the "not found" exception and, if needed, hooks for resolving references.
  * <p>
- * Order of a write operation: {@code validate*} (before the entity is touched) → mapping → {@code before*} → save.
- * Uniqueness checks belong in {@code validate*}: they run queries, and a query would auto-flush an already
- * modified entity into a unique constraint violation.
+ * Order of a write operation: {@link EntityValidator} (before the entity is touched) → mapping → {@code before*} → save.
  *
  * @param <E> entity
  * @param <C> create request
@@ -26,10 +24,13 @@ public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> im
 
     protected final BaseEntityRepository<E> repository;
     protected final CrudMapper<E, C, U, R> mapper;
+    protected final EntityValidator<C, U> validator;
 
-    protected AbstractEntityService(BaseEntityRepository<E> repository, CrudMapper<E, C, U, R> mapper) {
+    protected AbstractEntityService(BaseEntityRepository<E> repository, CrudMapper<E, C, U, R> mapper,
+                                    EntityValidator<C, U> validator) {
         this.repository = repository;
         this.mapper = mapper;
+        this.validator = validator;
     }
 
     /** Translates the filter into a query predicate. */
@@ -37,14 +38,6 @@ public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> im
 
     /** Exception thrown when there is no entity with the given id. */
     protected abstract EntityNotFoundException notFound(Long id);
-
-    /** Checks the request before a new entity is created (e.g. uniqueness). */
-    protected void validateCreate(C request) {
-    }
-
-    /** Checks the request before the entity {@code id} is updated (e.g. uniqueness among other entities). */
-    protected void validateUpdate(Long id, U request) {
-    }
 
     /** Completes a freshly mapped entity before it is saved (e.g. sets references by id). */
     protected void beforeCreate(C request, E entity) {
@@ -67,7 +60,7 @@ public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> im
     @Override
     @Transactional
     public R create(C request) {
-        validateCreate(request);
+        validator.validateCreate(request);
         E entity = mapper.toEntity(request);
         beforeCreate(request, entity);
         return mapper.toResponse(repository.save(entity));
@@ -77,7 +70,7 @@ public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> im
     @Transactional
     public R update(Long id, U request) {
         E entity = findEntity(id);
-        validateUpdate(id, request);
+        validator.validateUpdate(id, request);
         mapper.update(request, entity);
         beforeUpdate(request, entity);
         return mapper.toResponse(repository.save(entity));

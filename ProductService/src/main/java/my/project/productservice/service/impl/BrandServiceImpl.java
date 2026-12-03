@@ -8,11 +8,11 @@ import my.project.productservice.dto.BrandRequest;
 import my.project.productservice.dto.BrandResponse;
 import my.project.productservice.entity.Brand;
 import my.project.productservice.exception.BrandNotFoundException;
-import my.project.productservice.exception.DuplicateEntityException;
 import my.project.productservice.mapper.BrandMapper;
 import my.project.productservice.repository.BrandRepository;
 import my.project.productservice.repository.specifications.BrandSpecification;
 import my.project.productservice.service.BrandService;
+import my.project.productservice.validator.BrandValidator;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,11 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class BrandServiceImpl extends AbstractEntityService<Brand, BrandRequest, BrandRequest, BrandResponse, BrandFilter>
         implements BrandService {
 
-    private final BrandRepository brandRepository;
-
-    public BrandServiceImpl(BrandRepository brandRepository, BrandMapper brandMapper) {
-        super(brandRepository, brandMapper);
-        this.brandRepository = brandRepository;
+    public BrandServiceImpl(BrandRepository brandRepository, BrandMapper brandMapper, BrandValidator brandValidator) {
+        super(brandRepository, brandMapper, brandValidator);
     }
 
     @Override
@@ -40,29 +37,11 @@ public class BrandServiceImpl extends AbstractEntityService<Brand, BrandRequest,
     }
 
     @Override
-    protected void validateCreate(BrandRequest request) {
-        if (brandRepository.existsByBrandName(request.brandName())) {
-            throw duplicate(request);
-        }
-    }
-
-    @Override
-    protected void validateUpdate(Long id, BrandRequest request) {
-        if (brandRepository.existsByBrandNameAndIdNot(request.brandName(), id)) {
-            throw duplicate(request);
-        }
-    }
-
-    @Override
     @Transactional
     public BrandResponse uploadImage(Long id, String urlToImage) {
         Brand brand = findEntity(id);
         brand.setLogoUrl(urlToImage);
         log.info("Image for brand {} uploaded", brand.getBrandName());
         return mapper.toResponse(brand);
-    }
-
-    private static DuplicateEntityException duplicate(BrandRequest request) {
-        return new DuplicateEntityException("Brand '%s' already exists".formatted(request.brandName()));
     }
 }

@@ -99,11 +99,12 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - `equals/hashCode` перенесены в `BaseEntity`: сравнение по id и классу, `Hibernate.getClassLazy` для прокси, константный hashCode. Раньше был NPE на новых entity, а hashCode менялся после persist.
 - В `ProductReservationRequest` добавлен `@NotNull` для productId и quantity.
 - **Generic CRUD в ProductService** (пакет `crud`):
-  - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `validate*` / `before*`);
+  - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `before*` для связей по id);
+  - бизнес-валидация вынесена в отдельные `EntityValidator<C, U>`-бины (пакет `validator/`, покрыты unit-тестами), сервис вызывает их до маппинга;
   - `CrudMapper` + `CrudMapperConfig`: MapStruct никогда не копирует id и timestamps из запроса, непокрытые поля валят сборку;
   - `BaseEntityRepository`.
 
-  DTO разделены на `XxxRequest` / `XxxResponse` / `XxxFilter`, фильтр уходит в `Specification`. Уникальность проверяется в сервисе и отдаёт 409; Spring Validator'ы удалены. `DataIntegrityViolationException` тоже даёт 409 (удаление используемого бренда). Сортировка проверяется по whitelist ресурса, пагинация через Spring Data `Pageable` (max size 100).
+  DTO разделены на `XxxRequest` / `XxxResponse` / `XxxFilter`, фильтр уходит в `Specification`. Нарушение уникальности даёт 409 (вместо Spring Validator'ов в контроллерах). `DataIntegrityViolationException` тоже даёт 409 (удаление используемого бренда). Сортировка проверяется по whitelist ресурса, пагинация через Spring Data `Pageable` (max size 100).
 
   Изменения API:
   - у товара `brandId`/`categoryId` вместо вложенных объектов;

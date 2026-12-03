@@ -12,7 +12,6 @@ import my.project.productservice.entity.Product;
 import my.project.productservice.entity.ProductImage;
 import my.project.productservice.exception.BrandNotFoundException;
 import my.project.productservice.exception.CategoryNotFoundException;
-import my.project.productservice.exception.DuplicateEntityException;
 import my.project.productservice.exception.OutOfStockException;
 import my.project.productservice.exception.ProductNotFoundException;
 import my.project.productservice.mapper.ProductMapper;
@@ -21,6 +20,7 @@ import my.project.productservice.repository.CategoryRepository;
 import my.project.productservice.repository.ProductRepository;
 import my.project.productservice.repository.specifications.ProductSpecification;
 import my.project.productservice.service.ProductService;
+import my.project.productservice.validator.ProductValidator;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,8 +39,9 @@ public class ProductServiceImpl
     private final CategoryRepository categoryRepository;
 
     public ProductServiceImpl(ProductRepository productRepository, BrandRepository brandRepository,
-                              CategoryRepository categoryRepository, ProductMapper productMapper) {
-        super(productRepository, productMapper);
+                              CategoryRepository categoryRepository, ProductMapper productMapper,
+                              ProductValidator productValidator) {
+        super(productRepository, productMapper, productValidator);
         this.productRepository = productRepository;
         this.brandRepository = brandRepository;
         this.categoryRepository = categoryRepository;
@@ -54,20 +55,6 @@ public class ProductServiceImpl
     @Override
     protected EntityNotFoundException notFound(Long id) {
         return new ProductNotFoundException(id);
-    }
-
-    @Override
-    protected void validateCreate(ProductRequest request) {
-        if (productRepository.existsByNameAndDescription(request.name(), request.description())) {
-            throw duplicate(request);
-        }
-    }
-
-    @Override
-    protected void validateUpdate(Long id, ProductRequest request) {
-        if (productRepository.existsByNameAndDescriptionAndIdNot(request.name(), request.description(), id)) {
-            throw duplicate(request);
-        }
     }
 
     @Override
@@ -122,9 +109,5 @@ public class ProductServiceImpl
                 .orElseThrow(() -> new BrandNotFoundException(request.brandId())));
         entity.setCategory(categoryRepository.findById(request.categoryId())
                 .orElseThrow(() -> new CategoryNotFoundException(request.categoryId())));
-    }
-
-    private static DuplicateEntityException duplicate(ProductRequest request) {
-        return new DuplicateEntityException("Product '%s' with the same description already exists".formatted(request.name()));
     }
 }
