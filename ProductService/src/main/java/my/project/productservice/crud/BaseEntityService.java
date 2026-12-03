@@ -5,7 +5,7 @@ import org.springframework.data.domain.Pageable;
 
 /**
  * CRUD contract used by {@link AbstractCrudController}.
- * Operations on a missing id throw {@link jakarta.persistence.EntityNotFoundException} (404).
+ * Operations on a missing id throw {@link my.project.productservice.exception.EntityNotFoundException} (404).
  *
  * @param <C> create request
  * @param <U> update request

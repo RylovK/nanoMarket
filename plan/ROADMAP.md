@@ -101,6 +101,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - **Generic CRUD в ProductService** (пакет `crud`):
   - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `before*` для связей по id);
   - бизнес-валидация вынесена в отдельные `EntityValidator<C, U>`-бины (пакет `validator/`, покрыты unit-тестами), сервис вызывает их до маппинга;
+  - 404 — единое `EntityNotFoundException(тип, id)`; класс сущности передаётся в конструктор `AbstractEntityService`, в реализациях сервисов про not found ничего нет;
   - `CrudMapper` + `CrudMapperConfig`: MapStruct никогда не копирует id и timestamps из запроса, непокрытые поля валят сборку;
   - `BaseEntityRepository`.
 

@@ -1,15 +1,16 @@
 package my.project.productservice.crud;
 
-import jakarta.persistence.EntityNotFoundException;
 import my.project.productservice.entity.BaseEntity;
+import my.project.productservice.exception.EntityNotFoundException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Common CRUD implementation (template method): subclasses provide the filter {@link Specification},
- * the "not found" exception and, if needed, hooks for resolving references.
+ * Common CRUD implementation (template method): subclasses provide the filter {@link Specification}
+ * and, if needed, hooks for resolving references. A missing id gives {@link EntityNotFoundException}
+ * named after the entity class passed to the constructor.
  * <p>
  * Order of a write operation: {@link EntityValidator} (before the entity is touched) → mapping → {@code before*} → save.
  *
@@ -22,12 +23,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> implements BaseEntityService<C, U, R, F> {
 
+    protected final Class<E> entityType;
     protected final BaseEntityRepository<E> repository;
     protected final CrudMapper<E, C, U, R> mapper;
     protected final EntityValidator<C, U> validator;
 
-    protected AbstractEntityService(BaseEntityRepository<E> repository, CrudMapper<E, C, U, R> mapper,
-                                    EntityValidator<C, U> validator) {
+    protected AbstractEntityService(Class<E> entityType, BaseEntityRepository<E> repository,
+                                    CrudMapper<E, C, U, R> mapper, EntityValidator<C, U> validator) {
+        this.entityType = entityType;
         this.repository = repository;
         this.mapper = mapper;
         this.validator = validator;
@@ -36,8 +39,10 @@ public abstract class AbstractEntityService<E extends BaseEntity, C, U, R, F> im
     /** Translates the filter into a query predicate. */
     protected abstract Specification<E> toSpecification(F filter);
 
-    /** Exception thrown when there is no entity with the given id. */
-    protected abstract EntityNotFoundException notFound(Long id);
+    /** Exception for a missing entity of this service's type. */
+    protected EntityNotFoundException notFound(Long id) {
+        return new EntityNotFoundException(entityType, id);
+    }
 
     /** Completes a freshly mapped entity before it is saved (e.g. sets references by id). */
     protected void beforeCreate(C request, E entity) {

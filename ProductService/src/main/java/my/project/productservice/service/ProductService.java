@@ -22,7 +22,7 @@ public interface ProductService extends BaseEntityService<ProductRequest, Produc
      *
      * @param reservationRequests products and quantities to reserve
      * @throws my.project.productservice.exception.OutOfStockException      if a product does not have enough stock
-     * @throws my.project.productservice.exception.ProductNotFoundException if a product does not exist
+     * @throws my.project.productservice.exception.EntityNotFoundException if a product does not exist
      */
     void reserveProducts(List<ProductReservationRequest> reservationRequests);
 

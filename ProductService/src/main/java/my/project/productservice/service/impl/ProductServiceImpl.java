@@ -1,6 +1,5 @@
 package my.project.productservice.service.impl;
 
-import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.crud.AbstractEntityService;
 import my.project.productservice.dto.ProductAvailabilityDTO;
@@ -8,12 +7,12 @@ import my.project.productservice.dto.ProductFilter;
 import my.project.productservice.dto.ProductRequest;
 import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.dto.ProductResponse;
+import my.project.productservice.entity.Brand;
+import my.project.productservice.entity.Category;
 import my.project.productservice.entity.Product;
+import my.project.productservice.exception.EntityNotFoundException;
 import my.project.productservice.entity.ProductImage;
-import my.project.productservice.exception.BrandNotFoundException;
-import my.project.productservice.exception.CategoryNotFoundException;
 import my.project.productservice.exception.OutOfStockException;
-import my.project.productservice.exception.ProductNotFoundException;
 import my.project.productservice.mapper.ProductMapper;
 import my.project.productservice.repository.BrandRepository;
 import my.project.productservice.repository.CategoryRepository;
@@ -41,7 +40,7 @@ public class ProductServiceImpl
     public ProductServiceImpl(ProductRepository productRepository, BrandRepository brandRepository,
                               CategoryRepository categoryRepository, ProductMapper productMapper,
                               ProductValidator productValidator) {
-        super(productRepository, productMapper, productValidator);
+        super(Product.class, productRepository, productMapper, productValidator);
         this.productRepository = productRepository;
         this.brandRepository = brandRepository;
         this.categoryRepository = categoryRepository;
@@ -50,11 +49,6 @@ public class ProductServiceImpl
     @Override
     protected Specification<Product> toSpecification(ProductFilter filter) {
         return new ProductSpecification(filter);
-    }
-
-    @Override
-    protected EntityNotFoundException notFound(Long id) {
-        return new ProductNotFoundException(id);
     }
 
     @Override
@@ -106,8 +100,8 @@ public class ProductServiceImpl
 
     private void setReferences(ProductRequest request, Product entity) {
         entity.setBrand(brandRepository.findById(request.brandId())
-                .orElseThrow(() -> new BrandNotFoundException(request.brandId())));
+                .orElseThrow(() -> new EntityNotFoundException(Brand.class, request.brandId())));
         entity.setCategory(categoryRepository.findById(request.categoryId())
-                .orElseThrow(() -> new CategoryNotFoundException(request.categoryId())));
+                .orElseThrow(() -> new EntityNotFoundException(Category.class, request.categoryId())));
     }
 }

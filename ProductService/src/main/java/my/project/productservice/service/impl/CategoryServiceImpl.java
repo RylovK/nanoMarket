@@ -1,6 +1,5 @@
 package my.project.productservice.service.impl;
 
-import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.crud.AbstractEntityService;
 import my.project.productservice.dto.CategoryFilter;
@@ -8,7 +7,6 @@ import my.project.productservice.dto.CategoryRequest;
 import my.project.productservice.dto.CategoryResponse;
 import my.project.productservice.dto.CategoryTreeResponse;
 import my.project.productservice.entity.Category;
-import my.project.productservice.exception.CategoryNotFoundException;
 import my.project.productservice.mapper.CategoryMapper;
 import my.project.productservice.repository.CategoryRepository;
 import my.project.productservice.repository.specifications.CategorySpecification;
@@ -31,7 +29,7 @@ public class CategoryServiceImpl
 
     public CategoryServiceImpl(CategoryRepository categoryRepository, CategoryMapper categoryMapper,
                                CategoryValidator categoryValidator) {
-        super(categoryRepository, categoryMapper, categoryValidator);
+        super(Category.class, categoryRepository, categoryMapper, categoryValidator);
         this.categoryRepository = categoryRepository;
         this.categoryMapper = categoryMapper;
     }
@@ -44,11 +42,6 @@ public class CategoryServiceImpl
     @Override
     protected Specification<Category> toSpecification(CategoryFilter filter) {
         return new CategorySpecification(filter);
-    }
-
-    @Override
-    protected EntityNotFoundException notFound(Long id) {
-        return new CategoryNotFoundException(id);
     }
 
     @Override
