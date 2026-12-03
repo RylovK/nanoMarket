@@ -11,8 +11,8 @@ import my.project.orderservice.dto.ProductAvailabilityDTO;
 import my.project.orderservice.dto.ProductReservationRequest;
 import my.project.orderservice.entity.OrderEntity;
 import my.project.orderservice.entity.OrderItem;
-import my.project.orderservice.service.CartFeignClient;
-import my.project.orderservice.service.ProductFeignClient;
+import my.project.orderservice.service.CartClient;
+import my.project.orderservice.service.ProductClient;
 import my.project.orderservice.service.ProductReservationService;
 import org.springframework.stereotype.Service;
 
@@ -26,8 +26,8 @@ import java.util.Map;
 @Slf4j
 public class ProductReservationServiceImpl implements ProductReservationService {
 
-    private final ProductFeignClient productFeignClient;
-    private final CartFeignClient cartFeignClient;
+    private final ProductClient productClient;
+    private final CartClient cartClient;
 
 
     @Bulkhead(name = "checkStockAndReserveProducts", type = Bulkhead.Type.THREADPOOL,
@@ -54,7 +54,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
 
         reserveProducts(reservationRequestList);
         log.info("Successfully reserved products for customer: {}", customerId);
-        cartFeignClient.clearCart(customerId);
+        cartClient.clearCart(customerId);
 
         return orderEntity;
     }
@@ -110,7 +110,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
      */
     private Cart validateAndGetCart(Long customerId) {
         log.debug("Retrieving cart for customer with ID: {}", customerId);
-        Cart cart = cartFeignClient.getCart(customerId);
+        Cart cart = cartClient.getCart(customerId);
         if (cart.getItems().isEmpty()) {
             log.warn("Cart is empty or not found for customer with ID: {}", customerId);
             //TODO: need to create exception
@@ -131,7 +131,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
     @Retry(name = "reserveProducts",
             fallbackMethod = "fallbackReserveProducts")
     private void reserveProducts(List<ProductReservationRequest> reservationRequestList) {
-        productFeignClient.reserveProducts(reservationRequestList);
+        productClient.reserveProducts(reservationRequestList);
     }
 
     @Bulkhead(name = "getProductAvailability", type = Bulkhead.Type.THREADPOOL,
@@ -141,7 +141,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
     @Retry(name = "getProductAvailability",
             fallbackMethod = "fallbackGetProductAvailability")
     private ProductAvailabilityDTO getProductAvailability(Long productId) {
-        return productFeignClient.getProductAvailability(productId);
+        return productClient.getProductAvailability(productId);
     }
 
     public OrderEntity fallbackCheckStockAndReserveProducts(OrderRequest orderRequest, Throwable throwable) {

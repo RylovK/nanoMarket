@@ -72,11 +72,11 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Boot 3.4 Java 25 не поддерживает (Byte Buddy/ASM), поэтому сюда же вошёл переход на **Boot 3.5.16 + Spring Cloud 2025.0.3**.
 - Заодно сделана часть 0.6: внешний config-репо заменён локальным (см. 0.6).
 
-**0.3 Spring Boot 3.5 → 4.x** (+ совместимый Spring Cloud 2025.1.x; точные версии сверяем на start.spring.io).
-- Миграцию автоматизируем рецептом **OpenRewrite** (`rewrite-spring`: UpgradeSpringBoot_4_0). Это ещё и отдельный навык для резюме.
-- Что ломается в Boot 4: модульные стартеры, Jackson 3 (`tools.jackson`), Hibernate 7, переименованные артефакты Gateway (`spring-cloud-starter-gateway-server-webflux`), springdoc под Boot 4.
-- **OpenFeign → HTTP Service Clients** (`@HttpExchange` + `RestClient`). Feign в maintenance mode. Затрагивает `OrderService/.../CartFeignClient.java`, `ProductFeignClient.java` и `CartService/.../ProductFeignClient.java`.
-- Resilience4j: оставляем через spring-cloud-circuitbreaker или переходим на встроенные `@Retryable` / `@ConcurrencyLimit` из Spring Framework 7.
+**0.3 Spring Boot 3.5 → 4.x.** ✅ **Boot 4.2.0 + Spring Cloud 2026.0.0** (Spring Framework 7.1, Hibernate 7.4, Jackson 3.1, Liquibase 5), springdoc 3.2.1, resilience4j 2.4.0.
+- Черновик миграции сделан рецептом **OpenRewrite** (`UpgradeSpringBoot_4_0` + `UpgradeSpringCloud_2025_1`, запуск без правки pom: `./mvnw org.openrewrite.maven:rewrite-maven-plugin:run -Drewrite.recipeArtifactCoordinates=... -Drewrite.activeRecipes=...`). Рецепт переименовал стартеры (`starter-webmvc`, `starter-liquibase`, `spring-cloud-starter-gateway-server-webflux`), но надобавлял мусора: BOM в каждом модуле, захардкоженные версии, удалённый `starter-aop` (в Boot 4 он стал `starter-aspectj`). Результат вычищен вручную, версии подняты до 4.2.
+- **OpenFeign → HTTP Service Clients**: интерфейсы с `@HttpExchange` + `@ImportHttpServices` (`HttpClientsConfig` в Cart/Order). Имя группы = serviceId в Eureka: Spring Cloud LoadBalancer сам подставляет `http://<group>` и балансирует.
+- `RedisConfig` в CartService удалён (он хардкодил хост и тянул Jackson 2 `GenericJackson2JsonRedisSerializer`). Теперь работает автоконфигурация из `spring.data.redis.*`, это закрывает пункт из 0.6.
+- Override `lombok.version` и версия enforcer убраны: Boot 4.2 управляет ими сам.
 
 **0.4 Современная Java и Spring.**
 - Включаем virtual threads (`spring.threads.virtual.enabled=true`).
@@ -89,10 +89,11 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Resilience-аннотации переносим на public-методы отдельного бина.
 - Валидируем `sort` по whitelist полей.
 - Чиним `equals/hashCode`.
+- Resilience4j в OrderService сейчас фактически не работает: нет аспектов (`resilience4j-all` без `resilience4j-spring-boot`), аннотации на private-методах, кривой yml. Решить: `spring-cloud-starter-circuitbreaker-resilience4j` (в Spring Cloud есть готовая интеграция circuit breaker с HTTP Service Clients) или встроенные `@Retryable` / `@ConcurrencyLimit` из Spring Framework 7.
 
 **0.6 Конфигурация.**
 - ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
-- `CartService` `RedisConfig` хардкодит хост `redis_container`: убрать, использовать `spring.data.redis.*`. Redis в compose запущен без пароля (`REDIS_PASSWORD` не применяется).
+- ✅ (сделано в 0.3) `RedisConfig` удалён, работает `spring.data.redis.*`. Осталось: Redis в compose запущен без пароля (`REDIS_PASSWORD` не применяется).
 - Секреты выносим в `.env` (в git не коммитим, рядом лежит `.env.example`).
 - Внешний репо `nanomarket-config-repo` соответствует ветке `origin/dev` (Kafka, saga-service), а не master. Перед Этапом 2 разобрать, что из `dev` переиспользовать.
 - Gateway-маршруты описываем явно.

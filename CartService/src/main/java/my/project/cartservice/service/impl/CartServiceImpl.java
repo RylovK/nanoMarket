@@ -7,7 +7,7 @@ import my.project.cartservice.dto.ProductAvailabilityDTO;
 import my.project.cartservice.entity.Cart;
 import my.project.cartservice.repository.CartRepository;
 import my.project.cartservice.service.CartService;
-import my.project.cartservice.service.ProductFeignClient;
+import my.project.cartservice.service.ProductClient;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -18,7 +18,7 @@ import java.time.LocalDateTime;
 public class CartServiceImpl implements CartService {
 
     private final CartRepository cartRepository;
-    private final ProductFeignClient productFeignClient;
+    private final ProductClient productClient;
 
     public Cart getCart(Long cartId) {
         log.info("Getting cart with id: {}", cartId);
@@ -31,7 +31,7 @@ public class CartServiceImpl implements CartService {
 
     public void updateCart(CartUpdateRequest request) {
         Long productId = request.productId();
-        ProductAvailabilityDTO product = productFeignClient.getProductAvailability(productId);
+        ProductAvailabilityDTO product = productClient.getProductAvailability(productId);
 
         if (product == null) {
             log.error("Product not found");
