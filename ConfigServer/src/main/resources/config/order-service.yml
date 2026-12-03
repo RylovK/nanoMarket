@@ -1,0 +1,75 @@
+server:
+  port: 8083
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/nanomarket_db
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:root}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        show_sql: true
+
+# Copied as-is from the former external config repo.
+# TODO(step 0.5): this block is partly ineffective and will be reworked together with ProductReservationServiceImpl:
+#  - circuitbreaker "instances" is nested under "configs" (should be a sibling of "configs");
+#  - THREADPOOL bulkheads read "thread-pool-bulkhead", not "bulkhead";
+#  - retry uses "maxRetryAttempts" (Resilience4j 2.x expects "maxAttempts").
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        registerHealthIndicator: true
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 100
+        permittedNumberOfCallsInHalfOpenState: 10
+        waitDurationInOpenState: 10s
+        failureRateThreshold: 50
+      instances:
+        checkStockAndReserveProducts:
+          baseConfig: default
+          failureRateThreshold: 30
+          recordExceptions:
+            - org.springframework.web.client.HttpServerErrorException
+            - java.io.IOException
+            - java.util.concurrent.TimeoutException
+            - org.springframework.web.client.ResourceAccessException
+        getProductAvailability:
+          baseConfig: default
+          slidingWindowSize: 25
+        reserveProducts:
+          baseConfig: default
+          slidingWindowSize: 25
+
+  bulkhead:
+    configs:
+      default:
+        type: ThreadPool
+        maxWaitDuration: 500ms
+        maxConcurrentCalls: 25
+        queueCapacity: 100
+        keepAliveDuration: 20ms
+    instances:
+      checkStockAndReserveProducts:
+        baseConfig: default
+        maxConcurrentCalls: 15
+      getProductAvailability:
+        baseConfig: default
+        maxWaitDuration: 250ms
+        maxConcurrentCalls: 10
+      reserveProducts:
+        baseConfig: default
+        maxWaitDuration: 250ms
+        maxConcurrentCalls: 10
+
+  retry:
+    configs:
+      default:
+        maxRetryAttempts: 5
+        waitDuration: 5s
+        retryExceptions:
+          - java.util.concurrent.TimeoutException
+          - java.net.SocketTimeoutException

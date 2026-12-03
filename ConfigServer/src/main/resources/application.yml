@@ -2,21 +2,13 @@ spring:
   application:
     name: config-server
   profiles:
-    active: git
-
+    # "native" serves files from the search locations below instead of a git repository
+    active: native
   cloud:
     config:
       server:
-#        native:
-#          search-locations: file:/app/config
-        #          search-locations: file:./src/main/resources/config
-        git:
-          uri: https://github.com/RylovK/nanomarket-config-repo.git
-
-          clone-on-start: true
-          search-paths: config
-          default-label: main
-
+        native:
+          search-locations: classpath:/config
 
 server:
   port: 8071

@@ -1,0 +1,22 @@
+server:
+  port: 8072
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # Routes /{service-id}/** to services registered in Eureka
+          discovery:
+            locator:
+              enabled: true
+              lower-case-service-id: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    gateway:
+      access: unrestricted

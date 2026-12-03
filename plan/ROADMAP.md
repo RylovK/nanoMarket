@@ -68,10 +68,12 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Убираем `starter-web` из root, spotify-плагин, milestone-репо, `liquibase-maven-plugin` из dependencies. Оставляем один `mvnw` в корне.
 - Добавляем `maven-enforcer-plugin` (версия Java, dependency convergence).
 
-**0.2 Java 25.** `java.version=25`. Lombok берём версии с поддержкой JDK 25, проверяем MapStruct и связку lombok-mapstruct-binding.
+**0.2 Java 25.** ✅ `java.version=25`, Lombok 1.18.48, Maven Wrapper 3.9.15, образы на `eclipse-temurin:25-jre`.
+- Boot 3.4 Java 25 не поддерживает (Byte Buddy/ASM), поэтому сюда же вошёл переход на **Boot 3.5.16 + Spring Cloud 2025.0.3**.
+- Заодно сделана часть 0.6: внешний config-репо заменён локальным (см. 0.6).
 
-**0.3 Spring Boot 3.4 → 3.5 → 4.x** (+ совместимый Spring Cloud 2025.1.x; точные версии сверяем на start.spring.io).
-- Миграцию автоматизируем рецептами **OpenRewrite** (`rewrite-spring`: UpgradeSpringBoot_3_5, затем 4_0). Это ещё и отдельный навык для резюме.
+**0.3 Spring Boot 3.5 → 4.x** (+ совместимый Spring Cloud 2025.1.x; точные версии сверяем на start.spring.io).
+- Миграцию автоматизируем рецептом **OpenRewrite** (`rewrite-spring`: UpgradeSpringBoot_4_0). Это ещё и отдельный навык для резюме.
 - Что ломается в Boot 4: модульные стартеры, Jackson 3 (`tools.jackson`), Hibernate 7, переименованные артефакты Gateway (`spring-cloud-starter-gateway-server-webflux`), springdoc под Boot 4.
 - **OpenFeign → HTTP Service Clients** (`@HttpExchange` + `RestClient`). Feign в maintenance mode. Затрагивает `OrderService/.../CartFeignClient.java`, `ProductFeignClient.java` и `CartService/.../ProductFeignClient.java`.
 - Resilience4j: оставляем через spring-cloud-circuitbreaker или переходим на встроенные `@Retryable` / `@ConcurrencyLimit` из Spring Framework 7.
@@ -89,8 +91,10 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Чиним `equals/hashCode`.
 
 **0.6 Конфигурация.**
-- Переносим конфиги в монорепо (`config-repo/`, native-профиль ConfigServer). Проект становится самодостаточным.
+- ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
+- `CartService` `RedisConfig` хардкодит хост `redis_container`: убрать, использовать `spring.data.redis.*`. Redis в compose запущен без пароля (`REDIS_PASSWORD` не применяется).
 - Секреты выносим в `.env` (в git не коммитим, рядом лежит `.env.example`).
+- Внешний репо `nanomarket-config-repo` соответствует ветке `origin/dev` (Kafka, saga-service), а не master. Перед Этапом 2 разобрать, что из `dev` переиспользовать.
 - Gateway-маршруты описываем явно.
 
 **0.7 Database per service.** Отдельные `product_db` и `order_db` с отдельными пользователями, init-скрипт в compose. Liquibase остаётся в каждом сервисе.

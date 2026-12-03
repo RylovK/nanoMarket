@@ -1,0 +1,21 @@
+server:
+  port: 8081
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/nanomarket_db
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:root}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        show_sql: true
+  # Liquibase uses the Boot default: classpath:/db/changelog/db.changelog-master.yaml
+
+minio:
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:minioaccesskey}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:miniosecretkey}
+  endpoint: http://${MINIO_HOST:minio}:9000
+  region: us-east-1

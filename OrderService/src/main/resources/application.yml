@@ -2,7 +2,7 @@ spring:
   application:
     name: order-service
   config:
-    import: configserver:http://config-server:8071
+    import: configserver:http://${CONFIG_SERVER_HOST:config-server}:8071
   profiles:
     active: dev
   cloud:
