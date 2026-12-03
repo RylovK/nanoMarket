@@ -6,6 +6,8 @@ spring:
     redis:
       host: ${REDIS_HOST:redis}
       port: ${REDIS_PORT:6379}
+      # no default: comes from .env via docker compose (or from the IDE run configuration)
+      password: ${REDIS_PASSWORD}
       timeout: 60000
 
   http:

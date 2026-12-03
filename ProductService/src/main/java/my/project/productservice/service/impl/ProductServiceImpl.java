@@ -1,6 +1,5 @@
 package my.project.productservice.service.impl;
 
-import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.crud.AbstractEntityService;
 import my.project.productservice.dto.ProductAvailabilityDTO;
@@ -8,19 +7,19 @@ import my.project.productservice.dto.ProductFilter;
 import my.project.productservice.dto.ProductRequest;
 import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.dto.ProductResponse;
+import my.project.productservice.entity.Brand;
+import my.project.productservice.entity.Category;
 import my.project.productservice.entity.Product;
+import my.project.productservice.exception.EntityNotFoundException;
 import my.project.productservice.entity.ProductImage;
-import my.project.productservice.exception.BrandNotFoundException;
-import my.project.productservice.exception.CategoryNotFoundException;
-import my.project.productservice.exception.DuplicateEntityException;
 import my.project.productservice.exception.OutOfStockException;
-import my.project.productservice.exception.ProductNotFoundException;
 import my.project.productservice.mapper.ProductMapper;
 import my.project.productservice.repository.BrandRepository;
 import my.project.productservice.repository.CategoryRepository;
 import my.project.productservice.repository.ProductRepository;
 import my.project.productservice.repository.specifications.ProductSpecification;
 import my.project.productservice.service.ProductService;
+import my.project.productservice.validator.ProductValidator;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,8 +38,9 @@ public class ProductServiceImpl
     private final CategoryRepository categoryRepository;
 
     public ProductServiceImpl(ProductRepository productRepository, BrandRepository brandRepository,
-                              CategoryRepository categoryRepository, ProductMapper productMapper) {
-        super(productRepository, productMapper);
+                              CategoryRepository categoryRepository, ProductMapper productMapper,
+                              ProductValidator productValidator) {
+        super(Product.class, productRepository, productMapper, productValidator);
         this.productRepository = productRepository;
         this.brandRepository = brandRepository;
         this.categoryRepository = categoryRepository;
@@ -49,25 +49,6 @@ public class ProductServiceImpl
     @Override
     protected Specification<Product> toSpecification(ProductFilter filter) {
         return new ProductSpecification(filter);
-    }
-
-    @Override
-    protected EntityNotFoundException notFound(Long id) {
-        return new ProductNotFoundException(id);
-    }
-
-    @Override
-    protected void validateCreate(ProductRequest request) {
-        if (productRepository.existsByNameAndDescription(request.name(), request.description())) {
-            throw duplicate(request);
-        }
-    }
-
-    @Override
-    protected void validateUpdate(Long id, ProductRequest request) {
-        if (productRepository.existsByNameAndDescriptionAndIdNot(request.name(), request.description(), id)) {
-            throw duplicate(request);
-        }
     }
 
     @Override
@@ -119,12 +100,8 @@ public class ProductServiceImpl
 
     private void setReferences(ProductRequest request, Product entity) {
         entity.setBrand(brandRepository.findById(request.brandId())
-                .orElseThrow(() -> new BrandNotFoundException(request.brandId())));
+                .orElseThrow(() -> new EntityNotFoundException(Brand.class, request.brandId())));
         entity.setCategory(categoryRepository.findById(request.categoryId())
-                .orElseThrow(() -> new CategoryNotFoundException(request.categoryId())));
-    }
-
-    private static DuplicateEntityException duplicate(ProductRequest request) {
-        return new DuplicateEntityException("Product '%s' with the same description already exists".formatted(request.name()));
+                .orElseThrow(() -> new EntityNotFoundException(Category.class, request.categoryId())));
     }
 }

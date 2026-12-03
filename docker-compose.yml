@@ -19,8 +19,8 @@ services:
     image: postgres:17
     container_name: postgres_container
     environment:
-      POSTGRES_USER: root
-      POSTGRES_PASSWORD: root
+      POSTGRES_USER: ${POSTGRES_USER:?set it in .env, see .env.example}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, see .env.example}
       POSTGRES_DB: nanomarket_db
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
@@ -44,7 +44,7 @@ services:
                -c wal_buffers=16MB
                -c default_statistics_target=100
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U root -d nanomarket_db" ]
+      test: [ "CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -58,8 +58,8 @@ services:
     image: minio/minio:RELEASE.2024-12-18T13-15-44Z.fips
     container_name: minio
     environment:
-      MINIO_ROOT_USER: minioaccesskey
-      MINIO_ROOT_PASSWORD: miniosecretkey
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set it in .env, see .env.example}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set it in .env, see .env.example}
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -75,11 +75,14 @@ services:
     container_name: redis_container
     restart: unless-stopped
     environment:
-      - REDIS_PASSWORD=redis_password
+      # read by redis-cli in the healthcheck
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set it in .env, see .env.example}
+    # The redis image has no password env var: authentication is enabled by the server option
+    command: [ "redis-server", "--requirepass", "${REDIS_PASSWORD}" ]
     volumes:
       - ./redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD-SHELL", "redis-cli ping | grep -q PONG" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -125,6 +128,10 @@ services:
       - backend
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - DB_USER=${POSTGRES_USER}
+      - DB_PASSWORD=${POSTGRES_PASSWORD}
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
     restart: on-failure
 
   cart-service:
@@ -144,6 +151,7 @@ services:
       - backend
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     restart: on-failure
 
   order-service:
@@ -163,6 +171,8 @@ services:
       - backend
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - DB_USER=${POSTGRES_USER}
+      - DB_PASSWORD=${POSTGRES_PASSWORD}
     restart: on-failure
 
   gateway-server:

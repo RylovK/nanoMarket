@@ -40,9 +40,18 @@ To run the project, you need:
     ```bash
     ./mvnw clean package
 
-3. Start the services using Docker Compose:
+3. Create the local secrets file and set your values (it is git-ignored):
     ```bash
-    docker-compose up --build
+    cp .env.example .env
+
+4. Start the services using Docker Compose:
+    ```bash
+    docker compose up --build
+    ```
+
+The API is available through the gateway at `http://localhost:8072/api/v1/...`
+(`products`, `brands`, `categories`, `carts`, `orders`); OpenAPI docs of a service are at
+`http://localhost:8072/v3/api-docs/<service-id>`.
 
 ## Current State
 

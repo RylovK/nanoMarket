@@ -6,11 +6,41 @@ spring:
     gateway:
       server:
         webflux:
-          # Routes /{service-id}/** to services registered in Eureka
-          discovery:
-            locator:
-              enabled: true
-              lower-case-service-id: true
+          # Explicit routes instead of the discovery locator (/{service-id}/**): only the public API is exposed.
+          # /api/v1/stocks/** is internal (reservations by Cart/Order go straight to product-service via Eureka)
+          # and is not routed. lb:// resolves the service in Eureka and balances between its instances.
+          routes:
+            - id: product-service
+              uri: lb://product-service
+              predicates:
+                - Path=/api/v1/products/**,/api/v1/brands/**,/api/v1/categories/**
+            - id: cart-service
+              uri: lb://cart-service
+              predicates:
+                - Path=/api/v1/carts/**
+            - id: order-service
+              uri: lb://order-service
+              predicates:
+                - Path=/api/v1/orders/**
+            # OpenAPI docs of each service: /v3/api-docs/<service-id>
+            - id: product-service-api-docs
+              uri: lb://product-service
+              predicates:
+                - Path=/v3/api-docs/product-service
+              filters:
+                - SetPath=/v3/api-docs
+            - id: cart-service-api-docs
+              uri: lb://cart-service
+              predicates:
+                - Path=/v3/api-docs/cart-service
+              filters:
+                - SetPath=/v3/api-docs
+            - id: order-service-api-docs
+              uri: lb://order-service
+              predicates:
+                - Path=/v3/api-docs/order-service
+              filters:
+                - SetPath=/v3/api-docs
 
 management:
   endpoints:
