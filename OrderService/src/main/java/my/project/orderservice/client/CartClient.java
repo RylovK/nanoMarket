@@ -1,4 +1,4 @@
-package my.project.orderservice.service;
+package my.project.orderservice.client;
 
 import my.project.orderservice.dto.Cart;
 import org.springframework.web.bind.annotation.PathVariable;

@@ -1,4 +1,4 @@
-package my.project.cartservice.service;
+package my.project.cartservice.client;
 
 import my.project.cartservice.dto.ProductAvailabilityDTO;
 import org.springframework.web.bind.annotation.PathVariable;

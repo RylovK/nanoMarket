@@ -2,6 +2,7 @@ package my.project.cartservice.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import my.project.cartservice.client.ProductGateway;
 import my.project.cartservice.dto.CartUpdateRequest;
 import my.project.cartservice.dto.ProductAvailabilityDTO;
 import my.project.cartservice.entity.Cart;
@@ -9,7 +10,6 @@ import my.project.cartservice.exception.InsufficientStockException;
 import my.project.cartservice.exception.ProductNotFoundException;
 import my.project.cartservice.repository.CartRepository;
 import my.project.cartservice.service.CartService;
-import my.project.cartservice.service.ProductClient;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 
@@ -21,7 +21,7 @@ import java.time.LocalDateTime;
 public class CartServiceImpl implements CartService {
 
     private final CartRepository cartRepository;
-    private final ProductClient productClient;
+    private final ProductGateway productGateway;
 
     public Cart getCart(Long cartId) {
         log.info("Getting cart with id: {}", cartId);
@@ -56,7 +56,7 @@ public class CartServiceImpl implements CartService {
 
     private ProductAvailabilityDTO getProductAvailability(Long productId) {
         try {
-            return productClient.getProductAvailability(productId);
+            return productGateway.getProductAvailability(productId);
         } catch (HttpClientErrorException.NotFound e) {
             throw new ProductNotFoundException(productId);
         }

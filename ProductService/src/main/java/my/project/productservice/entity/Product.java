@@ -47,17 +47,4 @@ public class Product extends BaseEntity {
         this.images.remove(image);
         image.setProduct(null);
     }
-
-    @Override
-    public final boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof Product product)) return false;
-
-        return getId().equals(product.getId());
-    }
-
-    @Override
-    public int hashCode() {
-        return getId().hashCode();
-    }
 }

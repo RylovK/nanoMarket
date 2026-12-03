@@ -1,6 +1,6 @@
 package my.project.cartservice.config;
 
-import my.project.cartservice.service.ProductClient;
+import my.project.cartservice.client.ProductClient;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.service.registry.ImportHttpServices;
 

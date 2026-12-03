@@ -11,19 +11,4 @@ public class Brand extends BaseEntity {
     private String brandName;
 
     private String logoUrl;
-
-    @Override
-    public final boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof Brand brand)) return false;
-
-        return getId().equals(brand.getId()) && getBrandName().equals(brand.getBrandName());
-    }
-
-    @Override
-    public int hashCode() {
-        int result = getId().hashCode();
-        result = 31 * result + getBrandName().hashCode();
-        return result;
-    }
 }

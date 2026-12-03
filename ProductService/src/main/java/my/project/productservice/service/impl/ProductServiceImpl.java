@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.dto.ProductAvailabilityDTO;
 import my.project.productservice.dto.ProductDTO;
+import my.project.productservice.dto.ProductFilter;
 import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.entity.Brand;
 import my.project.productservice.entity.Category;
@@ -22,13 +23,11 @@ import my.project.productservice.repository.specifications.ProductSpecification;
 import my.project.productservice.service.ProductService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -44,10 +43,9 @@ public class ProductServiceImpl implements ProductService {
     private final ProductImageRepository productImageRepository;
 
     @Override
-    public Page<ProductDTO> getAllProducts(Map<String, String> filters, Pageable pageable) {
-        Specification<Product> specification = ProductSpecification.getProductSpecification(filters);
-        log.debug("Getting all products");
-        return productRepository.findAll(specification, pageable).map(productMapper::toProductDTO);
+    public Page<ProductDTO> getAllProducts(ProductFilter filter, Pageable pageable) {
+        log.debug("Getting products by {}", filter);
+        return productRepository.findAll(new ProductSpecification(filter), pageable).map(productMapper::toProductDTO);
     }
 
     @Override
@@ -107,18 +105,21 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional
     public void reserveProducts(List<ProductReservationRequest> reservationRequests) {
-        List<Product> productsToReserve = new ArrayList<>();
-        for (ProductReservationRequest reservationRequest : reservationRequests) {
-            Product product = productRepository.findById(reservationRequest.productId()).orElseThrow(ProductNotFoundException::new);
-            if (product.getQuantity() < reservationRequest.quantity()) {
-                log.warn("Product {} is out of stock", product.getName());
-                throw new OutOfStockException("Product " + product.getName() + " is out of stock");
+        // A fixed lock order (by product id) prevents deadlocks between concurrent multi-product reservations
+        List<ProductReservationRequest> sorted = reservationRequests.stream()
+                .sorted(Comparator.comparing(ProductReservationRequest::productId))
+                .toList();
+        for (ProductReservationRequest request : sorted) {
+            if (productRepository.decreaseStock(request.productId(), request.quantity()) == 0) {
+                if (!productRepository.existsById(request.productId())) {
+                    throw new ProductNotFoundException();
+                }
+                log.warn("Not enough stock to reserve {} of product {}", request.quantity(), request.productId());
+                // the exception rolls back the products already decreased in this transaction
+                throw new OutOfStockException("Not enough stock for product " + request.productId());
             }
-            product.setQuantity(product.getQuantity() - reservationRequest.quantity());
-            productsToReserve.add(product);
         }
-        productRepository.saveAll(productsToReserve);
-        log.info("Products was reserved successfully");
+        log.info("Reserved products: {}", sorted);
     }
 
     @Override

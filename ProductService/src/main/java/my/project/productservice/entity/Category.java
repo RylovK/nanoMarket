@@ -25,17 +25,4 @@ public class Category extends BaseEntity {
 
     @OneToMany(mappedBy = "parent")
     private Set<Category> subcategories = new HashSet<>();
-
-    @Override
-    public final boolean equals(Object o) {
-        if (this == o) return true;
-        if (!(o instanceof Category category)) return false;
-
-        return getId().equals(category.getId());
-    }
-
-    @Override
-    public int hashCode() {
-        return getId().hashCode();
-    }
 }
