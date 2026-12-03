@@ -3,7 +3,7 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/nanomarket_db
+    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/order_db
     # credentials have no defaults: they come from .env via docker compose (or from the IDE run configuration)
     username: ${DB_USER}
     password: ${DB_PASSWORD}

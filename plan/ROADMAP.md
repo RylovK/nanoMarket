@@ -121,7 +121,11 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Внешний репо `nanomarket-config-repo` соответствует ветке `origin/dev` (Kafka, saga-service), а не master. Перед Этапом 2 разобрать, что из `dev` переиспользовать.
 - ✅ Gateway-маршруты описаны явно (`gateway-server.yml`), discovery locator выключен. Публичный API: `/api/v1/{products,brands,categories,carts,orders}/**` → `lb://<service>`. Внутренний `/api/v1/stocks/**` наружу не публикуется (Cart/Order ходят в product-service напрямую через Eureka). OpenAPI каждого сервиса: `/v3/api-docs/<service-id>`. Старые пути `/<service-id>/api/...` больше не работают.
 
-**0.7 Database per service.** Отдельные `product_db` и `order_db` с отдельными пользователями, init-скрипт в compose. Liquibase остаётся в каждом сервисе.
+**0.7 Database per service.** ✅ Отдельные `product_db` и `order_db`, у каждой свой владелец (`product_service` / `order_service`). Liquibase остаётся в каждом сервисе.
+- Init-скрипт `docker/postgres/initdb/01-create-service-databases.sh` (монтируется в `/docker-entrypoint-initdb.d`) создаёт роль и базу на сервис и отбирает `CONNECT` у `PUBLIC`: сервис не может подключиться к чужой базе. Значения передаются через psql-переменные (`:"ident"`, `:'literal'`), без склейки SQL в shell.
+- Суперпользователь Postgres нужен только init-скрипту, сервисы ходят под своими ролями. Учётки лежат в `.env` (`PRODUCT_DB_*`, `ORDER_DB_*`).
+- Данные переехали в именованный volume `postgres_data`: init-скрипты выполняются только на пустом каталоге данных, а старый `./nanomarket_db_data` (общая `nanomarket_db` под root) больше не используется.
+- Healthcheck `pg_isready -h localhost`: во время init временный сервер слушает только unix-сокет, поэтому сервисы не стартуют, пока базы не созданы.
 
 **0.8 Контейнеры.**
 - Образы собираем через `spring-boot:build-image` (buildpacks) или multi-stage Dockerfile на `eclipse-temurin:25-jre`: non-root, layered jar, опционально AOT cache JDK 25 для быстрого старта.

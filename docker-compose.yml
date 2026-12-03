@@ -21,12 +21,18 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set it in .env, see .env.example}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, see .env.example}
-      POSTGRES_DB: nanomarket_db
+      # read by docker/postgres/initdb: one database and one owner per service
+      PRODUCT_DB_USER: ${PRODUCT_DB_USER:?set it in .env, see .env.example}
+      PRODUCT_DB_PASSWORD: ${PRODUCT_DB_PASSWORD:?set it in .env, see .env.example}
+      ORDER_DB_USER: ${ORDER_DB_USER:?set it in .env, see .env.example}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?set it in .env, see .env.example}
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - "5433:5432"
     volumes:
-      - ./nanomarket_db_data:/var/lib/postgresql/data/pgdata
+      - postgres_data:/var/lib/postgresql/data
+      # runs only on an empty volume
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
     deploy:
       resources:
         limits:
@@ -44,7 +50,9 @@ services:
                -c wal_buffers=16MB
                -c default_statistics_target=100
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
+      # -h localhost: during initdb the temporary server listens only on the unix socket,
+      # so the check passes only after the init scripts have finished
+      test: [ "CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d postgres" ]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -128,8 +136,8 @@ services:
       - backend
     environment:
       - SPRING_PROFILES_ACTIVE=dev
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
+      - DB_USER=${PRODUCT_DB_USER}
+      - DB_PASSWORD=${PRODUCT_DB_PASSWORD}
       - MINIO_ROOT_USER=${MINIO_ROOT_USER}
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
     restart: on-failure
@@ -171,8 +179,8 @@ services:
       - backend
     environment:
       - SPRING_PROFILES_ACTIVE=dev
-      - DB_USER=${POSTGRES_USER}
-      - DB_PASSWORD=${POSTGRES_PASSWORD}
+      - DB_USER=${ORDER_DB_USER}
+      - DB_PASSWORD=${ORDER_DB_PASSWORD}
     restart: on-failure
 
   gateway-server:
@@ -194,7 +202,7 @@ services:
     restart: on-failure
 
 volumes:
-  nanomarket_db_data:
+  postgres_data:
   minio_data:
   redis_data:
 networks:
