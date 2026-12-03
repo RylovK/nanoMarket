@@ -78,10 +78,11 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - `RedisConfig` в CartService удалён (он хардкодил хост и тянул Jackson 2 `GenericJackson2JsonRedisSerializer`). Теперь работает автоконфигурация из `spring.data.redis.*`, это закрывает пункт из 0.6.
 - Override `lombok.version` и версия enforcer убраны: Boot 4.2 управляет ими сам.
 
-**0.4 Современная Java и Spring.**
-- Включаем virtual threads (`spring.threads.virtual.enabled=true`).
-- DTO переводим на records.
-- Ошибки отдаём как `ProblemDetail` (RFC 9457) через единый `@RestControllerAdvice`. Доработать `GlobalExceptionHandler` в Product и Order.
+**0.4 Современная Java и Spring.** ✅
+- Virtual threads включены для всех сервисов (`spring.threads.virtual.enabled=true` в общем `config/application.yml`). На Java 24+ `synchronized` больше не пинит carrier-поток (JEP 491).
+- DTO переведены на records: `BrandDTO`, `CategoryDTO`, `ProductDTO`, `OrderDTO`, `Cart` (в OrderService). MapStruct 1.6 маппит records через конструктор.
+- Ошибки отдаются как `ProblemDetail` (RFC 9457, `application/problem+json`): в каждом сервисе один `GlobalExceptionHandler extends ResponseEntityExceptionHandler`, ошибки валидации полей лежат в свойстве `errors`.
+- Свои исключения вместо `IllegalArgument/IllegalState`: not found → 404, нехватка товара → 409, пустая корзина → 422, сбой вызова другого сервиса → 502, остальное → 500 без утечки деталей.
 
 **0.5 Минимальные фиксы багов** (полноценное решение придёт с сагой):
 - Атомарный `UPDATE product SET quantity = quantity - :q WHERE id = :id AND quantity >= :q` или `@Version`.
@@ -89,6 +90,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Resilience-аннотации переносим на public-методы отдельного бина.
 - Валидируем `sort` по whitelist полей.
 - Чиним `equals/hashCode`.
+- В CartService выключено автоматическое оборачивание HTTP Service Clients в circuit breaker (`spring.cloud.circuitbreaker.http-services.enabled: false` в `cart-service.yml`): без fallback'ов оно превращало любую ошибку, даже 404, в `NoFallbackAvailableException`. Настроить осознанно: fallback-классы, 4xx не считать сбоями.
 - Resilience4j в OrderService сейчас фактически не работает: нет аспектов (`resilience4j-all` без `resilience4j-spring-boot`), аннотации на private-методах, кривой yml. Решить: `spring-cloud-starter-circuitbreaker-resilience4j` (в Spring Cloud есть готовая интеграция circuit breaker с HTTP Service Clients) или встроенные `@Retryable` / `@ConcurrencyLimit` из Spring Framework 7.
 
 **0.6 Конфигурация.**

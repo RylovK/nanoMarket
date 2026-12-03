@@ -7,3 +7,11 @@ spring:
       host: ${REDIS_HOST:redis}
       port: ${REDIS_PORT:6379}
       timeout: 60000
+
+  # spring-cloud-starter-circuitbreaker-resilience4j wraps every HTTP Service Client in a circuit breaker by default.
+  # Without fallbacks it turns any error (even 404) into NoFallbackAvailableException.
+  # Disabled until resilience is configured deliberately in step 0.5.
+  cloud:
+    circuitbreaker:
+      http-services:
+        enabled: false

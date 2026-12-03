@@ -1,6 +1,9 @@
 spring:
   application:
     name: config-server
+  threads:
+    virtual:
+      enabled: true
   profiles:
     # "native" serves files from the search locations below instead of a git repository
     active: native

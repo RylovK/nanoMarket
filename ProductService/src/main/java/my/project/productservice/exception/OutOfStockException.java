@@ -1,13 +1,11 @@
 package my.project.productservice.exception;
 
-import lombok.Getter;
-
-@Getter
+/**
+ * Thrown when a product cannot be reserved because there is not enough stock.
+ */
 public class OutOfStockException extends RuntimeException {
 
-    private final String message;
-
     public OutOfStockException(String message) {
-        this.message = message;
+        super(message);
     }
 }

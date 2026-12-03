@@ -60,8 +60,8 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @Override
     public ProductDTO createProduct(ProductDTO productDTO) {
-        Brand brand = brandRepository.findById(productDTO.getBrand().getId()).orElseThrow(BrandNotFoundException::new);
-        Category category = categoryRepository.findById(productDTO.getCategory().getId()).orElseThrow(CategoryNotFoundException::new);
+        Brand brand = brandRepository.findById(productDTO.brand().id()).orElseThrow(BrandNotFoundException::new);
+        Category category = categoryRepository.findById(productDTO.category().id()).orElseThrow(CategoryNotFoundException::new);
         Product product = productMapper.toProduct(productDTO);
         product.setBrand(brand);
         product.setCategory(category);
@@ -74,8 +74,8 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @Override
     public ProductDTO updateProduct(Long id, ProductDTO productDTO) {
-        Brand brand = brandRepository.findById(productDTO.getBrand().getId()).orElseThrow(BrandNotFoundException::new);
-        Category category = categoryRepository.findById(productDTO.getCategory().getId()).orElseThrow(CategoryNotFoundException::new);
+        Brand brand = brandRepository.findById(productDTO.brand().id()).orElseThrow(BrandNotFoundException::new);
+        Category category = categoryRepository.findById(productDTO.category().id()).orElseThrow(CategoryNotFoundException::new);
         Product product = productRepository.findById(id).orElseThrow(ProductNotFoundException::new);
         Product updated = productMapper.updateProductDTO(productDTO, product);
         updated.setBrand(brand);

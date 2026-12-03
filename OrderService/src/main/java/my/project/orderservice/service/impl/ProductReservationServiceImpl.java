@@ -11,6 +11,8 @@ import my.project.orderservice.dto.ProductAvailabilityDTO;
 import my.project.orderservice.dto.ProductReservationRequest;
 import my.project.orderservice.entity.OrderEntity;
 import my.project.orderservice.entity.OrderItem;
+import my.project.orderservice.exception.EmptyCartException;
+import my.project.orderservice.exception.InsufficientStockException;
 import my.project.orderservice.service.CartClient;
 import my.project.orderservice.service.ProductClient;
 import my.project.orderservice.service.ProductReservationService;
@@ -43,7 +45,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
         var orderEntity = new OrderEntity(customerId);
         var cart = validateAndGetCart(customerId);
 
-        var reservationRequestList = cart.getItems()
+        var reservationRequestList = cart.items()
                 .entrySet()
                 .stream()
                 .map(entry -> {
@@ -63,7 +65,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
      *
      * @param cartItem   the cart item containing the product ID and quantity
      * @param orderEntity the order to which the item should be added
-     * @throws IllegalArgumentException if there is insufficient stock
+     * @throws InsufficientStockException if there is insufficient stock
      */
     private void checkStockAndAddToOrder(Map.Entry<Long, Integer> cartItem, OrderEntity orderEntity) {
         Long productId = cartItem.getKey();
@@ -74,7 +76,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
 
         if (availability.quantity() < quantityToOrder) {
             log.warn("Not enough stock for product {} for customer {}", productId, customerId);
-            throw new IllegalArgumentException("Not enough stock");//TODO: specify Exception
+            throw new InsufficientStockException(productId, quantityToOrder, availability.quantity());
         }
         OrderItem item = new OrderItem();
         item.setProductId(productId);
@@ -106,15 +108,14 @@ public class ProductReservationServiceImpl implements ProductReservationService 
      *
      * @param customerId the ID of the customer whose cart needs to be validated
      * @return a {@link Cart} containing the items for the specified customer
-     * @throws IllegalStateException if the cart is empty or not found
+     * @throws EmptyCartException if the cart is empty or not found
      */
     private Cart validateAndGetCart(Long customerId) {
         log.debug("Retrieving cart for customer with ID: {}", customerId);
         Cart cart = cartClient.getCart(customerId);
-        if (cart.getItems().isEmpty()) {
+        if (cart.items().isEmpty()) {
             log.warn("Cart is empty or not found for customer with ID: {}", customerId);
-            //TODO: need to create exception
-            throw new IllegalStateException("No cart items found for customer: " + customerId);
+            throw new EmptyCartException(customerId);
         }
         log.debug("Cart retrieved successfully for customer with ID: {}", customerId);
         return cart;

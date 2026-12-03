@@ -7,7 +7,7 @@ import org.springframework.data.jpa.domain.Specification;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-
+//TODO: переделать на ProductFilter, передавать его в конструкторе ProductSpecification
 public class ProductSpecification {
     /*
      *                    <li>"name" - Product name or description for filtering.</li>

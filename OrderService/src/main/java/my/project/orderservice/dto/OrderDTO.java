@@ -1,8 +1,5 @@
 package my.project.orderservice.dto;
 
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.Setter;
 import my.project.orderservice.entity.OrderEntity;
 
 import java.math.BigDecimal;
@@ -14,13 +11,11 @@ import java.util.UUID;
  * Contains details about the order, including customer information, total amount,
  * order status, and the list of order items.
  */
-@Getter @Setter
-@AllArgsConstructor
-public class OrderDTO {
-
-    private UUID id;
-    private Long customerId;
-    private BigDecimal total;
-    private OrderEntity.Status status;
-    private List<OrderItemDTO> items;
+public record OrderDTO(
+        UUID id,
+        Long customerId,
+        BigDecimal total,
+        OrderEntity.Status status,
+        List<OrderItemDTO> items
+) {
 }
