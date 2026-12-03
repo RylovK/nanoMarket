@@ -5,11 +5,12 @@
 nanoMarket — учебный интернет-магазин на Spring Cloud (Java 17, Boot 3.4.0, Spring Cloud 2024.0, Maven multi-module):
 ConfigServer, EurekaServer, GatewayServer, ProductService (Postgres + MinIO), CartService (Redis), OrderService (Postgres).
 Цель: поднять скилл и усилить резюме. Нужно освежить проект и поэтапно внедрить Kafka, колоночную БД, полнотекстовый поиск,
-observability (логи, метрики, трейсы), Keycloak, Outbox + Debezium, Schema Registry + Avro и Kubernetes.
+observability (логи, метрики, трейсы), Keycloak, Outbox + Debezium, Schema Registry + Avro, Spring AI и Kubernetes.
 Каждая технология должна закрывать реальную задачу магазина, а не стоять для галочки.
 
 Выбранный стек: **Java 25 + Spring Boot 4.x**, **OpenTelemetry + Grafana LGTM**, **Elasticsearch**, **ClickHouse**,
-**Kafka (KRaft) + Schema Registry/Avro + Debezium**, **Keycloak**, **k8s (k3d/kind) + Helm**.
+**Kafka (KRaft) + Schema Registry/Avro + Debezium**, **Keycloak**, **Spring AI 2.1 (Ollama локально, облачная LLM профилем)**,
+**k8s (k3d/kind) + Helm**.
 
 ---
 
@@ -43,9 +44,11 @@ observability (логи, метрики, трейсы), Keycloak, Outbox + Debez
 ```
                  Keycloak (OIDC)
                       │ JWT
-Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / cart / order / search / analytics
+Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / cart / order / search / analytics / assistant
                                                             │
-  product-service ─(outbox→Debezium)─► product.events ───► search-service ──► Elasticsearch
+  product-service ─(outbox→Debezium)─► product.events ───► search-service ──► Elasticsearch (BM25 + dense_vector)
+  assistant-service ─(ChatClient + tools, JWT пользователя)─► search / product / cart / order
+         └──► Ollama: chat + embeddings (облачная LLM профилем)
   order-service  ─(outbox→Debezium)─► order.events ──┬──► product-service (резерв/компенсация) ─► inventory.events ─► order-service
                                                      ├──► cart-service (очистка корзины)
                                                      ├──► notification-service (Mailpit)
@@ -54,7 +57,7 @@ Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / 
   Kafka (KRaft) + Schema Registry (Avro) + Kafka Connect (Debezium)
 ```
 
-Новые сервисы: **search-service**, **analytics-service**, **notification-service**, плюс модуль **events-contracts** (Avro-схемы).
+Новые сервисы: **search-service**, **analytics-service**, **notification-service**, **assistant-service**, плюс модуль **events-contracts** (Avro-схемы).
 Eureka и ConfigServer остаются для docker-compose. В k8s их отключаем профилем: там используются Service DNS и ConfigMaps.
 
 ---
@@ -84,14 +87,29 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Ошибки отдаются как `ProblemDetail` (RFC 9457, `application/problem+json`): в каждом сервисе один `GlobalExceptionHandler extends ResponseEntityExceptionHandler`, ошибки валидации полей лежат в свойстве `errors`.
 - Свои исключения вместо `IllegalArgument/IllegalState`: not found → 404, нехватка товара → 409, пустая корзина → 422, сбой вызова другого сервиса → 502, остальное → 500 без утечки деталей.
 
-**0.5 Минимальные фиксы багов** (полноценное решение придёт с сагой):
-- Атомарный `UPDATE product SET quantity = quantity - :q WHERE id = :id AND quantity >= :q` или `@Version`.
-- Fallback больше не сохраняет пустой заказ.
-- Resilience-аннотации переносим на public-методы отдельного бина.
-- Валидируем `sort` по whitelist полей.
-- Чиним `equals/hashCode`.
-- В CartService выключено автоматическое оборачивание HTTP Service Clients в circuit breaker (`spring.cloud.circuitbreaker.http-services.enabled: false` в `cart-service.yml`): без fallback'ов оно превращало любую ошибку, даже 404, в `NoFallbackAvailableException`. Настроить осознанно: fallback-классы, 4xx не считать сбоями.
-- Resilience4j в OrderService сейчас фактически не работает: нет аспектов (`resilience4j-all` без `resilience4j-spring-boot`), аннотации на private-методах, кривой yml. Решить: `spring-cloud-starter-circuitbreaker-resilience4j` (в Spring Cloud есть готовая интеграция circuit breaker с HTTP Service Clients) или встроенные `@Retryable` / `@ConcurrencyLimit` из Spring Framework 7.
+**0.5 Минимальные фиксы багов.** ✅ (полноценное решение придёт с сагой)
+- Резерв товара атомарный: `update Product set quantity = quantity - :q where id = :id and quantity >= :q` (`ProductRepository.decreaseStock`). Позиции блокируются в порядке id, чтобы не ловить deadlock. При нехватке возвращается 409, а уже списанные позиции откатываются вместе с транзакцией.
+- Fallback'и удалены, поэтому пустой заказ больше не сохраняется: при сбое клиент получает ошибку, и заказ не создаётся.
+- Resilience4j подключён через `resilience4j-spring-boot4` (версией управляет Spring Cloud BOM). Аннотации стоят на public-методах отдельных бинов `ProductGateway` / `CartGateway`. Retry повторяет запрос только при 5xx и сетевых ошибках. Circuit breaker не считает 4xx сбоями, а открытый breaker отдаёт 503. Резерв не ретраится, потому что он не идемпотентен.
+- Thread-pool bulkhead убран: с virtual threads он не нужен.
+- «Нет экземпляров в Eureka» (`IllegalStateException` от LoadBalancer) переводится в `ServiceUnavailableException` → 503, а не 500. После рестарта сервиса клиенты видят его примерно через минуту (кэши Eureka-клиента и LoadBalancer). Если понадобится быстрее, тюнить `eureka.client.registry-fetch-interval-seconds` и `spring.cloud.loadbalancer.cache.ttl`.
+- Таймауты HTTP-клиентов: `spring.http.serviceclient.<group>.connect-timeout` / `read-timeout`.
+- Из CartService и ProductService убран `spring-cloud-starter-circuitbreaker-resilience4j`. В ProductService он вообще не использовался, а в CartService неявно оборачивал клиентов.
+- Параметр `sort` проверяется по whitelist (`@Pattern`: id, name, price, quantity + asc/desc), `page` и `size` проверяются на границы. На ошибку возвращается 400 со списком `errors`.
+- `equals/hashCode` перенесены в `BaseEntity`: сравнение по id и классу, `Hibernate.getClassLazy` для прокси, константный hashCode. Раньше был NPE на новых entity, а hashCode менялся после persist.
+- В `ProductReservationRequest` добавлен `@NotNull` для productId и quantity.
+- **Generic CRUD в ProductService** (пакет `crud`):
+  - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `validate*` / `before*`);
+  - `CrudMapper` + `CrudMapperConfig`: MapStruct никогда не копирует id и timestamps из запроса, непокрытые поля валят сборку;
+  - `BaseEntityRepository`.
+
+  DTO разделены на `XxxRequest` / `XxxResponse` / `XxxFilter`, фильтр уходит в `Specification`. Уникальность проверяется в сервисе и отдаёт 409; Spring Validator'ы удалены. `DataIntegrityViolationException` тоже даёт 409 (удаление используемого бренда). Сортировка проверяется по whitelist ресурса, пагинация через Spring Data `Pageable` (max size 100).
+
+  Изменения API:
+  - у товара `brandId`/`categoryId` вместо вложенных объектов;
+  - `GET /categories` отдаёт постраничный плоский список, дерево на `/categories/tree`;
+  - create → 201, delete → 204;
+  - загрузка изображения — multipart-поле `file`.
 
 **0.6 Конфигурация.**
 - ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
@@ -190,6 +208,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - поиск с fuzziness, подсветкой (highlight) и фасетами (aggregations), сортировкой по релевантности и цене;
   - `/suggest` для автодополнения.
 - Переиндексация без простоя: новый индекс плюс переключение alias. Полная пересборка индекса из product-service.
+- Векторные поля и гибридный поиск добавляются в этот же индекс на Этапе 7.
 - Gateway маршрутизирует `/api/v1/search/**`. LIKE-поиск в `ProductSpecification` остаётся простым фильтром либо удаляется.
 - Тесты: Testcontainers Elasticsearch.
 
@@ -223,7 +242,69 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 ---
 
-## Этап 7. Kubernetes (≈3–4 недели)
+## Этап 7. Spring AI: гибридный поиск и AI-ассистент (≈2–3 недели)
+
+Идёт после Keycloak: к этому моменту есть Elasticsearch (для векторов), JWT пользователя (для tools от его имени) и OTel (для трейсов LLM).
+Версия: **Spring AI 2.1.x**. Линия 2.0.x поддерживает только Boot 4.0/4.1, а 2.1 собирается под Boot 4.2. На старте этапа проверить, вышла ли GA (2.1.0-RC1 вышел 23.10.2026).
+
+**7.1 Основа.**
+- `spring-ai-bom` подключаем один раз в root `dependencyManagement`.
+- **Ollama** в compose (профиль `ai`), модели скачивает init-контейнер:
+  - chat-модель с поддержкой tool calling (например, `qwen3`);
+  - embedding-модель с хорошим русским (`bge-m3`).
+- Облачная модель подключается профилем `cloud-llm` (`spring-ai-starter-model-anthropic` или openai). Модель выбирается через `spring.ai.model.chat` / `spring.ai.model.embedding`, ключ лежит в `.env`.
+- Observability:
+  - Spring AI сам пишет Micrometer-observations (`gen_ai.client.operation`, `gen_ai.client.token.usage`), spans LLM и tool calls видны в Tempo;
+  - дашборд «AI» в Grafana: токены, latency, ошибки, вызовы tools;
+  - логирование промптов и ответов по умолчанию выключено (PII).
+
+**7.2 Гибридный поиск в search-service.**
+- Embedding считается при обработке `product.events`:
+  - текст = имя + бренд + категория + описание, его прогоняем через `EmbeddingModel`;
+  - вектор пишется в поле `dense_vector` того же индекса `products`;
+  - рядом хранится хэш текста, чтобы не пересчитывать embedding, если текст не изменился.
+- `GET /api/v1/search?q=…&mode=keyword|semantic|hybrid`. Hybrid = BM25 + kNN, ранги сливаются через **RRF**.
+  - Если лицензия позволяет, используем RRF-ретривер Elasticsearch, иначе считаем на стороне приложения по формуле `1/(k+rank)`. Это поучительно в любом случае.
+- Смена embedding-модели = переиндексация через alias (механизм есть с Этапа 4).
+- Оценка качества: golden set из ~30 запросов с релевантными товарами. Для keyword / semantic / hybrid меряем recall@10 и nDCG, цифры пишем в `docs/`.
+
+**7.3 assistant-service (новый).**
+- `ChatClient` с системным промптом: консультант магазина, отвечает только по теме магазина.
+- Ответ стримится через SSE (`.stream().content()`). Маршрут Gateway `/api/v1/assistant/**`.
+- Память диалога: `MessageWindowChatMemory` + `ChatMemoryRepository` (JDBC в своей `assistant_db` или Redis), подключается через `MessageChatMemoryAdvisor`. conversationId строится от `sub` из JWT.
+- Структурированный ответ (`.entity(...)`): текст плюс список productId, чтобы UI рисовал карточки товаров.
+
+**7.4 Tool calling.**
+- `@Tool`-методы вызывают существующие сервисы через HTTP Service Clients (тот же паттерн, что `HttpClientsConfig` в Cart/Order):
+  - `searchProducts` (hybrid из 7.2);
+  - `getProductDetails` (цена, остаток);
+  - `addToCart`;
+  - `getMyOrders` / `getOrderStatus`.
+- Безопасность:
+  - JWT пользователя передаётся дальше (token relay);
+  - `customerId` никогда не бывает параметром tool: он берётся из security context / `ToolContext` (защита от prompt injection);
+  - оформление заказа ассистент не делает. Изменяющие действия требуют подтверждения пользователя (tool confirmation в Spring AI 2.1 или двухшаговый протокол).
+
+**7.5 RAG по базе знаний.**
+- Markdown-документы (доставка, оплата, возврат, гарантия) лежат в `AssistantService/src/main/resources/knowledge/`.
+- ETL-пайплайн: `MarkdownDocumentReader` → `TokenTextSplitter` → `VectorStore` (`ElasticsearchVectorStore`, отдельный индекс `kb`).
+- В чат подключается через `RetrievalAugmentationAdvisor` (или `QuestionAnswerAdvisor`), ответ ссылается на источник.
+
+**7.6 Guardrails и тесты.**
+- Отдельный, более строгий rate limit на `/api/v1/assistant/**` в Gateway (Redis `RequestRateLimiter` из Этапа 6), лимит `max-tokens`, `SafeGuardAdvisor`.
+- Unit-тесты tools с замоканными клиентами, тесты `ChatClient` на заглушке `ChatModel`.
+- Smoke-тест на Testcontainers Ollama.
+- LLM-as-judge (`RelevancyEvaluator`, `FactCheckingEvaluator`) на golden-диалогах. Запускается отдельным Maven-профилем `-Pai-eval` и не входит в обычный `verify`: это медленно и недетерминированно.
+
+**Готово, когда:**
+- «что-нибудь тёплое для бега зимой» в режиме hybrid находит релевантные товары, которые keyword-поиск не находит;
+- ассистент в одном диалоге находит товар, проверяет остаток, кладёт его в корзину текущего пользователя (по JWT) и отвечает «как вернуть товар» по базе знаний со ссылкой на источник;
+- в Tempo виден один трейс gateway → assistant → LLM → tool → product-service, а токены видны на дашборде;
+- всё работает офлайн на Ollama и переключается на облачную модель профилем.
+
+---
+
+## Этап 8. Kubernetes (≈3–4 недели)
 
 - Локальный кластер **k3d** (или kind) на Docker Desktop.
 - Профиль `k8s`: Eureka и Config client выключены, вместо них Service DNS и ConfigMaps/Secrets. Actuator-пробы liveness/readiness, graceful shutdown.
@@ -238,6 +319,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - **Altinity ClickHouse operator**;
   - Keycloak и Redis через официальные charts;
   - Schema Registry.
+- assistant-service разворачивается тем же общим chart. Ollama в кластере опциональна (на CPU медленно), иначе включаем профиль `cloud-llm`.
 - Observability в кластере: kube-prometheus-stack, Loki, Tempo, OpenTelemetry Operator.
 - Входящий трафик через **Gateway API** (Envoy Gateway или Traefik). ingress-nginx выводится из поддержки, статус проверим на старте этапа.
 - Dev loop через Skaffold или Tilt (опционально). CI собирает образы в GHCR и прогоняет `helm lint` / `helm template`.
@@ -256,7 +338,8 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - `ProductService/.../service/impl/ProductServiceImpl.java` (резерв), `controller/ProductController.java` (sort), `repository/specifications/ProductSpecification.java` (поиск).
 - `CartService/.../service/impl/CartServiceImpl.java`, `entity/Cart.java`: очистка по событию, UUID пользователя.
 - `*/src/main/resources/db/changelog/db.changelog-master.yaml`: outbox, `processed_events`, `@Version`, UUID.
-- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `NotificationService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`, `docs/adr/`.
+- `SearchService/`: embeddings и гибридный поиск. `AssistantService/` (+ `src/main/resources/knowledge/`), `ConfigServer/src/main/resources/config/assistant-service.yml`: AI-ассистент.
+- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`, `docs/adr/`.
 
 ## Проверка (сквозная, после каждого этапа)
 
@@ -265,10 +348,11 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 3. E2E-сценарий (Connekt-скрипт или k6):
    - логин в Keycloak;
    - ADMIN создаёт товар, товар находится через search;
-   - CUSTOMER кладёт товар в корзину и оформляет заказ;
+   - CUSTOMER спрашивает ассистента, тот находит товар по описанию и добавляет его в корзину;
+   - CUSTOMER оформляет заказ;
    - заказ становится CONFIRMED, корзина пуста, письмо пришло в Mailpit, продажа есть в ClickHouse.
-4. В Grafana: один трейс через gateway → order → Kafka → product, логи находятся по traceId, consumer lag ≈ 0.
-5. На Этапе 7 тот же сценарий проходит в k3d.
+4. В Grafana: один трейс через gateway → order → Kafka → product, логи находятся по traceId, consumer lag ≈ 0, AI-дашборд показывает токены и latency.
+5. На Этапе 8 тот же сценарий проходит в k3d.
 
 ## Как это подать в резюме
 
@@ -277,6 +361,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - «полнотекстовый поиск с морфологией и фасетами на Elasticsearch, CQRS read model из Kafka»;
 - «аналитика на ClickHouse с ингестом из Kafka»;
 - «сквозная трассировка на OpenTelemetry»;
+- «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
 - «деплой в Kubernetes через Helm и операторы».
 
 **Порядок работы:** начинаем с Этапа 0, шаг 0.1. Каждый шаг идёт отдельной веткой и PR, коммиты делаю только по твоей команде.

@@ -5,14 +5,11 @@ import jakarta.validation.constraints.Size;
 import org.hibernate.validator.constraints.URL;
 
 /**
- * Data transfer object (DTO) representing a product brand.
- * Contains information about the brand's name and logo URL.
+ * Data to create or update a brand.
  */
-public record BrandDTO(
-        Long id,
-
+public record BrandRequest(
         @NotBlank(message = "Brand name cannot be blank")
-        @Size(min = 1, max = 50, message = "Brand name must be between 1 and 50 symbols")
+        @Size(max = 50, message = "Brand name must be at most 50 symbols")
         String brandName,
 
         @URL(message = "Invalid URL format")

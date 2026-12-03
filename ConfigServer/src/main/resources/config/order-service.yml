@@ -13,63 +13,52 @@ spring:
       hibernate:
         show_sql: true
 
-# Copied as-is from the former external config repo.
-# TODO(step 0.5): this block is partly ineffective and will be reworked together with ProductReservationServiceImpl:
-#  - circuitbreaker "instances" is nested under "configs" (should be a sibling of "configs");
-#  - THREADPOOL bulkheads read "thread-pool-bulkhead", not "bulkhead";
-#  - retry uses "maxRetryAttempts" (Resilience4j 2.x expects "maxAttempts").
+  http:
+    serviceclient:
+      # HTTP Service Client groups (see HttpClientsConfig). Without a read timeout a hung service blocks the caller forever.
+      product-service:
+        connect-timeout: 2s
+        read-timeout: 5s
+      cart-service:
+        connect-timeout: 2s
+        read-timeout: 5s
+
+# Resilience4j for calls to other services, applied by the *Gateway beans (@Retry around @CircuitBreaker).
+# No fallbacks: when a call fails, the client gets a ProblemDetail error (502, or 503 while the circuit is open).
 resilience4j:
   circuitbreaker:
     configs:
       default:
         registerHealthIndicator: true
         slidingWindowType: COUNT_BASED
-        slidingWindowSize: 100
-        permittedNumberOfCallsInHalfOpenState: 10
-        waitDurationInOpenState: 10s
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 10
         failureRateThreshold: 50
-      instances:
-        checkStockAndReserveProducts:
-          baseConfig: default
-          failureRateThreshold: 30
-          recordExceptions:
-            - org.springframework.web.client.HttpServerErrorException
-            - java.io.IOException
-            - java.util.concurrent.TimeoutException
-            - org.springframework.web.client.ResourceAccessException
-        getProductAvailability:
-          baseConfig: default
-          slidingWindowSize: 25
-        reserveProducts:
-          baseConfig: default
-          slidingWindowSize: 25
-
-  bulkhead:
-    configs:
-      default:
-        type: ThreadPool
-        maxWaitDuration: 500ms
-        maxConcurrentCalls: 25
-        queueCapacity: 100
-        keepAliveDuration: 20ms
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        ignoreExceptions:
+          # 4xx is a valid answer of a healthy service (not found, conflict), not a failure
+          - org.springframework.web.client.HttpClientErrorException
     instances:
-      checkStockAndReserveProducts:
+      product-service:
         baseConfig: default
-        maxConcurrentCalls: 15
-      getProductAvailability:
+      cart-service:
         baseConfig: default
-        maxWaitDuration: 250ms
-        maxConcurrentCalls: 10
-      reserveProducts:
-        baseConfig: default
-        maxWaitDuration: 250ms
-        maxConcurrentCalls: 10
-
   retry:
     configs:
       default:
-        maxRetryAttempts: 5
-        waitDuration: 5s
+        maxAttempts: 3
+        waitDuration: 200ms
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
         retryExceptions:
-          - java.util.concurrent.TimeoutException
-          - java.net.SocketTimeoutException
+          # connection refused / timeout
+          - org.springframework.web.client.ResourceAccessException
+          # 5xx
+          - org.springframework.web.client.HttpServerErrorException
+    instances:
+      product-service:
+        baseConfig: default
+      cart-service:
+        baseConfig: default

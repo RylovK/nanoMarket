@@ -1,40 +1,36 @@
 package my.project.productservice.mapper;
 
-import my.project.productservice.dto.CategoryDTO;
+import my.project.productservice.crud.CrudMapper;
+import my.project.productservice.crud.CrudMapperConfig;
+import my.project.productservice.dto.CategoryRequest;
+import my.project.productservice.dto.CategoryResponse;
+import my.project.productservice.dto.CategoryTreeResponse;
 import my.project.productservice.entity.Category;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
-import java.util.Set;
-import java.util.stream.Collectors;
+/**
+ * The parent is resolved from {@code parentId} by the service; subcategories are managed by Hibernate
+ * through {@code parent} (the inverse side), so both are ignored when mapping a request.
+ */
+@Mapper(config = CrudMapperConfig.class)
+public interface CategoryMapper extends CrudMapper<Category, CategoryRequest, CategoryRequest, CategoryResponse> {
 
-@Mapper(componentModel = "spring")
-public interface CategoryMapper {
+    @Override
+    @Mapping(target = "parent", ignore = true)
+    @Mapping(target = "subcategories", ignore = true)
+    Category toEntity(CategoryRequest request);
 
+    @Override
+    @Mapping(target = "parent", ignore = true)
+    @Mapping(target = "subcategories", ignore = true)
+    void update(CategoryRequest request, @MappingTarget Category entity);
+
+    @Override
     @Mapping(target = "parentId", source = "parent.id")
-    CategoryDTO toDTO(Category category);
+    CategoryResponse toResponse(Category entity);
 
-    //@Mapping(target = "parent", ignore = true)
-    Category toEntity(CategoryDTO categoryDTO);
-
-    @Mapping(target = "id", ignore = true)
-    Category updateCategory(CategoryDTO categoryDTO, @MappingTarget Category category);
-
-    //List<CategoryDTO> categoriesToDTOs(List<Category> categories);
-
-    default Set<CategoryDTO> mapSubcategories(Set<Category> subcategories) {
-        return subcategories.stream()
-                .map(this::toDTO)
-                .collect(Collectors.toSet());
-    }
-
-//    default Category mapParent(Long parentId) {
-//        if (parentId == null) {
-//            return null;
-//        }
-//        Category parentCategory = new Category();
-//        parentCategory.setId(parentId);
-//        return parentCategory;
-//    }
+    /** Recursively maps the category with all its subcategories. */
+    CategoryTreeResponse toTree(Category category);
 }

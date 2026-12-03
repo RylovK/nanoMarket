@@ -1,79 +1,99 @@
 package my.project.productservice.service.impl;
 
-import lombok.RequiredArgsConstructor;
+import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
-import my.project.productservice.dto.CategoryDTO;
+import my.project.productservice.crud.AbstractEntityService;
+import my.project.productservice.dto.CategoryFilter;
+import my.project.productservice.dto.CategoryRequest;
+import my.project.productservice.dto.CategoryResponse;
+import my.project.productservice.dto.CategoryTreeResponse;
 import my.project.productservice.entity.Category;
 import my.project.productservice.exception.CategoryNotFoundException;
+import my.project.productservice.exception.DuplicateEntityException;
+import my.project.productservice.exception.InvalidRequestException;
 import my.project.productservice.mapper.CategoryMapper;
 import my.project.productservice.repository.CategoryRepository;
+import my.project.productservice.repository.specifications.CategorySpecification;
 import my.project.productservice.service.CategoryService;
-import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.Objects;
 
-@Service
-@RequiredArgsConstructor
-@Transactional(readOnly = true)
 @Slf4j
-public class CategoryServiceImpl implements CategoryService {
+@Service
+public class CategoryServiceImpl
+        extends AbstractEntityService<Category, CategoryRequest, CategoryRequest, CategoryResponse, CategoryFilter>
+        implements CategoryService {
 
     private final CategoryRepository categoryRepository;
     private final CategoryMapper categoryMapper;
 
-    @Override
-    @Cacheable("categoryListCache")
-    public List<CategoryDTO> getAllParentCategoriesWithSubcategories() {
-        log.debug("Getting all categories with subcategories");
-        List<Category> allParentCategories = categoryRepository.findAllByParentIsNull();
-        return allParentCategories.stream().map(categoryMapper::toDTO).toList();
-
+    public CategoryServiceImpl(CategoryRepository categoryRepository, CategoryMapper categoryMapper) {
+        super(categoryRepository, categoryMapper);
+        this.categoryRepository = categoryRepository;
+        this.categoryMapper = categoryMapper;
     }
 
     @Override
-    public CategoryDTO getCategoryById(Long id) throws CategoryNotFoundException {
-        log.debug("Getting category with id {}", id);
-        return categoryMapper.toDTO(categoryRepository.findById(id).orElseThrow(CategoryNotFoundException::new));
+    public List<CategoryTreeResponse> getTree() {
+        return categoryRepository.findAllByParentIsNull().stream().map(categoryMapper::toTree).toList();
     }
 
-    @Transactional
     @Override
-    public CategoryDTO createCategory(CategoryDTO categoryDTO) {
-        log.debug("Creating category: {} with parent: {}", categoryDTO.name(), categoryDTO.parentId());
-        Category category = categoryMapper.toEntity(categoryDTO);
+    protected Specification<Category> toSpecification(CategoryFilter filter) {
+        return new CategorySpecification(filter);
+    }
 
-        if (categoryDTO.parentId() != null) {
-            Category parentCategory = categoryRepository.findById(categoryDTO.parentId()).orElseThrow(CategoryNotFoundException::new);
-            category.setParent(parentCategory);
-            log.info("Category mapped: {} with parent: {}", category.getName(), category.getParent().getName());
+    @Override
+    protected EntityNotFoundException notFound(Long id) {
+        return new CategoryNotFoundException(id);
+    }
+
+    @Override
+    protected void validateCreate(CategoryRequest request) {
+        if (categoryRepository.existsByName(request.name())) {
+            throw duplicate(request);
         }
-        log.info("Category created: {}", category.getName());
-        return categoryMapper.toDTO(categoryRepository.save(category));
     }
 
-    @Transactional
     @Override
-    public CategoryDTO updateCategory(Long id, CategoryDTO categoryDTO) throws CategoryNotFoundException {
-        Category category = categoryRepository.findById(id).orElseThrow(CategoryNotFoundException::new);
-        Category updated = categoryMapper.updateCategory(categoryDTO, category);
-        log.info("Category updated: {}", updated.getName());
-        return categoryMapper.toDTO(updated);
-    }
-
-    @Transactional
-    @Override
-    public boolean deleteCategory(Long id) {
-        Optional<Category> category = categoryRepository.findById(id);
-        if (category.isPresent()) {
-            Category categoryToDelete = category.get();
-            categoryRepository.deleteAll(categoryToDelete.getSubcategories());
-            categoryRepository.delete(categoryToDelete);
-            log.info("Category with id {} deleted", id);
-            return true;
+    protected void validateUpdate(Long id, CategoryRequest request) {
+        if (Objects.equals(id, request.parentId())) {
+            throw new InvalidRequestException("A category cannot be its own parent");
         }
-        return false;
+        if (categoryRepository.existsByNameAndIdNot(request.name(), id)) {
+            throw duplicate(request);
+        }
+    }
+
+    @Override
+    protected void beforeCreate(CategoryRequest request, Category entity) {
+        entity.setParent(findParent(request.parentId()));
+    }
+
+    @Override
+    protected void beforeUpdate(CategoryRequest request, Category entity) {
+        entity.setParent(findParent(request.parentId()));
+    }
+
+    /** Deletes the category together with its direct subcategories. */
+    @Override
+    @Transactional
+    public void delete(Long id) {
+        Category category = findEntity(id);
+        categoryRepository.deleteAll(category.getSubcategories());
+        categoryRepository.delete(category);
+        log.info("Category {} deleted", id);
+    }
+
+    private Category findParent(Long parentId) {
+        return parentId == null ? null : findEntity(parentId);
+    }
+
+    private static DuplicateEntityException duplicate(CategoryRequest request) {
+        return new DuplicateEntityException("Category '%s' already exists".formatted(request.name()));
     }
 }

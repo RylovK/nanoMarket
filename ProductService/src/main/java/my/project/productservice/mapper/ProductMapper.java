@@ -1,43 +1,34 @@
 package my.project.productservice.mapper;
 
-import jakarta.validation.constraints.NotNull;
-import my.project.productservice.dto.ProductAvailabilityDTO;
-import my.project.productservice.dto.ProductDTO;
+import my.project.productservice.crud.CrudMapper;
+import my.project.productservice.crud.CrudMapperConfig;
+import my.project.productservice.dto.ProductRequest;
+import my.project.productservice.dto.ProductResponse;
 import my.project.productservice.entity.Product;
 import my.project.productservice.entity.ProductImage;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.stream.Collectors;
+/**
+ * Category and brand are resolved from their ids by the service; images are uploaded separately.
+ */
+@Mapper(config = CrudMapperConfig.class, uses = {CategoryMapper.class, BrandMapper.class})
+public interface ProductMapper extends CrudMapper<Product, ProductRequest, ProductRequest, ProductResponse> {
 
-@Mapper(componentModel = "spring", uses = {CategoryMapper.class, BrandMapper.class})
-public interface ProductMapper {
+    @Override
+    @Mapping(target = "category", ignore = true)
+    @Mapping(target = "brand", ignore = true)
+    @Mapping(target = "images", ignore = true)
+    Product toEntity(ProductRequest request);
 
-    ProductDTO toProductDTO(Product product);
+    @Override
+    @Mapping(target = "category", ignore = true)
+    @Mapping(target = "brand", ignore = true)
+    @Mapping(target = "images", ignore = true)
+    void update(ProductRequest request, @MappingTarget Product entity);
 
-    @Mapping(target = "id", ignore = true)
-    Product toProduct(ProductDTO productDTO);
-
-    @Mapping(target = "id", ignore = true)
-    Product updateProductDTO(ProductDTO productDTO, @MappingTarget Product product);
-
-    default List<String> toImages(List<ProductImage> productImages) {
-        return productImages.stream()
-                .map(ProductImage::getImageUrl)
-                .collect(Collectors.toList());
-    }
-
-    default List<ProductImage> toProductImages(List<String> urls) {
-        if (urls == null || urls.isEmpty()) return Collections.emptyList();
-        return urls.stream()
-                .map(url -> {
-                    ProductImage productImage = new ProductImage();
-                    productImage.setImageUrl(url);
-                    return productImage;
-                })
-                .collect(Collectors.toList());
+    default String toImageUrl(ProductImage image) {
+        return image.getImageUrl();
     }
 }

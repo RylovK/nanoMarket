@@ -8,10 +8,45 @@ spring:
       port: ${REDIS_PORT:6379}
       timeout: 60000
 
-  # spring-cloud-starter-circuitbreaker-resilience4j wraps every HTTP Service Client in a circuit breaker by default.
-  # Without fallbacks it turns any error (even 404) into NoFallbackAvailableException.
-  # Disabled until resilience is configured deliberately in step 0.5.
-  cloud:
-    circuitbreaker:
-      http-services:
-        enabled: false
+  http:
+    serviceclient:
+      # HTTP Service Client groups (see HttpClientsConfig). Without a read timeout a hung service blocks the caller forever.
+      product-service:
+        connect-timeout: 2s
+        read-timeout: 5s
+
+# Resilience4j for calls to other services, applied by the *Gateway beans (@Retry around @CircuitBreaker).
+# No fallbacks: when a call fails, the client gets a ProblemDetail error (502, or 503 while the circuit is open).
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        registerHealthIndicator: true
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        ignoreExceptions:
+          # 4xx is a valid answer of a healthy service (not found, conflict), not a failure
+          - org.springframework.web.client.HttpClientErrorException
+    instances:
+      product-service:
+        baseConfig: default
+  retry:
+    configs:
+      default:
+        maxAttempts: 3
+        waitDuration: 200ms
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
+        retryExceptions:
+          # connection refused / timeout
+          - org.springframework.web.client.ResourceAccessException
+          # 5xx
+          - org.springframework.web.client.HttpServerErrorException
+    instances:
+      product-service:
+        baseConfig: default

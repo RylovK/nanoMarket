@@ -4,7 +4,7 @@ import jakarta.persistence.EntityNotFoundException;
 
 public class ProductNotFoundException extends EntityNotFoundException {
 
-    public ProductNotFoundException() {
-        super("Product not found");
+    public ProductNotFoundException(Long id) {
+        super("Product %d not found".formatted(id));
     }
 }

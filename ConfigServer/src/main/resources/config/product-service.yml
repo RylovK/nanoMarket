@@ -13,6 +13,15 @@ spring:
       hibernate:
         show_sql: true
   # Liquibase uses the Boot default: classpath:/db/changelog/db.changelog-master.yaml
+  data:
+    web:
+      pageable:
+        # ?page=&size=&sort=property,direction for the list endpoints; a larger size is reduced to the max.
+        # Configured by Boot's DataWebAutoConfiguration (it backs off if @EnableSpringDataWebSupport is declared).
+        default-page-size: 25
+        max-page-size: 100
+        # Page JSON as {"content": [...], "page": {...}} - a stable format instead of serializing PageImpl
+        serialization-mode: via-dto
 
 minio:
   MINIO_ROOT_USER: ${MINIO_ROOT_USER:minioaccesskey}

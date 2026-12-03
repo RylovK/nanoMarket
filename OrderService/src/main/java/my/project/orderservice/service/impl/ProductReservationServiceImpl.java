@@ -1,44 +1,39 @@
 package my.project.orderservice.service.impl;
 
-import io.github.resilience4j.bulkhead.annotation.Bulkhead;
-import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
-import io.github.resilience4j.retry.annotation.Retry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import my.project.orderservice.client.CartGateway;
+import my.project.orderservice.client.ProductGateway;
 import my.project.orderservice.dto.Cart;
 import my.project.orderservice.dto.OrderRequest;
-import my.project.orderservice.dto.ProductAvailabilityDTO;
 import my.project.orderservice.dto.ProductReservationRequest;
 import my.project.orderservice.entity.OrderEntity;
 import my.project.orderservice.entity.OrderItem;
 import my.project.orderservice.exception.EmptyCartException;
 import my.project.orderservice.exception.InsufficientStockException;
-import my.project.orderservice.service.CartClient;
-import my.project.orderservice.service.ProductClient;
 import my.project.orderservice.service.ProductReservationService;
+import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.math.BigDecimal;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Builds an order from the customer's cart and reserves the stock in the Product Service.
+ * <p>
+ * Failures are not hidden behind fallbacks: the caller gets an error and no order is created.
+ * Resilience (retries, circuit breakers) is applied by {@link ProductGateway} and {@link CartGateway}.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ProductReservationServiceImpl implements ProductReservationService {
 
-    private final ProductClient productClient;
-    private final CartClient cartClient;
+    private final ProductGateway productGateway;
+    private final CartGateway cartGateway;
 
-
-    @Bulkhead(name = "checkStockAndReserveProducts", type = Bulkhead.Type.THREADPOOL,
-            fallbackMethod = "fallbackCheckStockAndReserveProducts")
-    @CircuitBreaker(name = "checkStockAndReserveProducts",
-            fallbackMethod = "fallbackCheckStockAndReserveProducts")
-
-    @Retry(name = "checkStockAndReserveProducts",
-            fallbackMethod = "fallbackCheckStockAndReserveProducts")
     @Override
     public OrderEntity checkStockAndReserveProducts(OrderRequest orderRequest) {
         var customerId = orderRequest.customerId();
@@ -50,20 +45,21 @@ public class ProductReservationServiceImpl implements ProductReservationService 
                 .stream()
                 .map(entry -> {
                     checkStockAndAddToOrder(entry, orderEntity);
-                    return createProductReservationRequest(entry);
+                    return new ProductReservationRequest(entry.getKey(), entry.getValue());
                 })
                 .toList();
 
         reserveProducts(reservationRequestList);
         log.info("Successfully reserved products for customer: {}", customerId);
-        cartClient.clearCart(customerId);
+        cartGateway.clearCart(customerId);
 
         return orderEntity;
     }
+
     /**
      * Validates the stock availability for a cart item and adds it to the order.
      *
-     * @param cartItem   the cart item containing the product ID and quantity
+     * @param cartItem    the cart item containing the product ID and quantity
      * @param orderEntity the order to which the item should be added
      * @throws InsufficientStockException if there is insufficient stock
      */
@@ -72,7 +68,7 @@ public class ProductReservationServiceImpl implements ProductReservationService 
         Integer quantityToOrder = cartItem.getValue();
         Long customerId = orderEntity.getCustomerId();
         log.debug("Getting availability of product {} for customer {}", productId, customerId);
-        var availability = getProductAvailability(productId);
+        var availability = productGateway.getProductAvailability(productId);
 
         if (availability.quantity() < quantityToOrder) {
             log.warn("Not enough stock for product {} for customer {}", productId, customerId);
@@ -85,22 +81,27 @@ public class ProductReservationServiceImpl implements ProductReservationService 
         orderEntity.getItems().add(item);
         item.setOrder(orderEntity);
 
-        BigDecimal total = orderEntity.getTotal().add(calculateTotal(availability.price(), quantityToOrder));
+        BigDecimal total = orderEntity.getTotal().add(availability.price().multiply(BigDecimal.valueOf(quantityToOrder)));
         orderEntity.setTotal(total);
 
         log.debug("Product {} with quantity {} added to order for customer {}", productId, quantityToOrder, customerId);
     }
 
     /**
-     * Creates a {@link ProductReservationRequest} for the given cart item.
+     * Reserves the products. The stock was checked just before, but another order may have taken it in the meantime:
+     * the Product Service then answers 409 and the order is rejected.
      *
-     * @param cartItem the cart item containing the product ID and quantity
-     * @return a {@link ProductReservationRequest} for the product
+     * @throws InsufficientStockException if the Product Service could not reserve the stock
      */
-    private ProductReservationRequest createProductReservationRequest(Map.Entry<Long, Integer> cartItem) {
-        Long productId = cartItem.getKey();
-        Integer quantityToOrder = cartItem.getValue();
-        return new ProductReservationRequest(productId, quantityToOrder);
+    private void reserveProducts(List<ProductReservationRequest> reservationRequestList) {
+        try {
+            productGateway.reserveProducts(reservationRequestList);
+        } catch (HttpClientErrorException.Conflict e) {
+            ProblemDetail problem = e.getResponseBodyAs(ProblemDetail.class);
+            String detail = problem != null && problem.getDetail() != null ? problem.getDetail() : "Not enough stock";
+            log.warn("Product reservation rejected: {}", detail);
+            throw new InsufficientStockException(detail);
+        }
     }
 
     /**
@@ -112,57 +113,12 @@ public class ProductReservationServiceImpl implements ProductReservationService 
      */
     private Cart validateAndGetCart(Long customerId) {
         log.debug("Retrieving cart for customer with ID: {}", customerId);
-        Cart cart = cartClient.getCart(customerId);
+        Cart cart = cartGateway.getCart(customerId);
         if (cart.items().isEmpty()) {
             log.warn("Cart is empty or not found for customer with ID: {}", customerId);
             throw new EmptyCartException(customerId);
         }
         log.debug("Cart retrieved successfully for customer with ID: {}", customerId);
         return cart;
-    }
-
-    private BigDecimal calculateTotal(BigDecimal price, Integer quantity) {
-        return price.multiply(BigDecimal.valueOf(quantity));
-    }
-
-    @Bulkhead(name = "reserveProducts", type = Bulkhead.Type.THREADPOOL,
-            fallbackMethod = "fallbackReserveProducts")
-    @CircuitBreaker(name = "reserveProducts",
-            fallbackMethod = "fallbackReserveProducts")
-    @Retry(name = "reserveProducts",
-            fallbackMethod = "fallbackReserveProducts")
-    private void reserveProducts(List<ProductReservationRequest> reservationRequestList) {
-        productClient.reserveProducts(reservationRequestList);
-    }
-
-    @Bulkhead(name = "getProductAvailability", type = Bulkhead.Type.THREADPOOL,
-            fallbackMethod = "fallbackGetProductAvailability")
-    @CircuitBreaker(name = "getProductAvailability",
-            fallbackMethod = "fallbackGetProductAvailability")
-    @Retry(name = "getProductAvailability",
-            fallbackMethod = "fallbackGetProductAvailability")
-    private ProductAvailabilityDTO getProductAvailability(Long productId) {
-        return productClient.getProductAvailability(productId);
-    }
-
-    public OrderEntity fallbackCheckStockAndReserveProducts(OrderRequest orderRequest, Throwable throwable) {
-        log.error("Fallback for checkStockAndReserveProducts. OrderRequest: {}, Error: {}", orderRequest, throwable.getMessage(), throwable);
-        OrderEntity fallbackOrder = new OrderEntity();
-        fallbackOrder.setCustomerId(orderRequest.customerId());
-        fallbackOrder.setItems(Collections.emptyList());
-        fallbackOrder.setTotal(BigDecimal.ZERO);
-        return fallbackOrder;
-    }
-
-    //TODO: резервная реализация должна предусматривать действия
-    public void fallbackReserveProducts(List<ProductReservationRequest> reservationRequestList, Throwable throwable) {
-        log.error("Fallback for reserveProducts triggered. Error: {}", throwable.getMessage(), throwable);
-        throw new IllegalStateException("Fallback for reserveProducts triggered. Error: " + throwable.getMessage(), throwable);
-    }
-
-    //TODO: резервная реализация должна предусматривать действия
-    public ProductAvailabilityDTO fallbackGetProductAvailability(Long productId, Throwable throwable) {
-        log.error("Fallback for getProductAvailability triggered for product {}. Error: {}", productId, throwable.getMessage(), throwable);
-        throw new IllegalStateException("Failed to get product availability for product: " + productId);
     }
 }
