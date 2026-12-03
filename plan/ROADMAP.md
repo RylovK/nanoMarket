@@ -113,12 +113,13 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - create → 201, delete → 204;
   - загрузка изображения — multipart-поле `file`.
 
-**0.6 Конфигурация.**
+**0.6 Конфигурация.** ✅
 - ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
-- ✅ (сделано в 0.3) `RedisConfig` удалён, работает `spring.data.redis.*`. Осталось: Redis в compose запущен без пароля (`REDIS_PASSWORD` не применяется).
-- Секреты выносим в `.env` (в git не коммитим, рядом лежит `.env.example`).
+- ✅ (сделано в 0.3) `RedisConfig` удалён, работает `spring.data.redis.*`.
+- ✅ Секреты в `.env` (git-ignored, шаблон `.env.example`). Compose подставляет их через `${VAR:?...}` (без `.env` падает с понятной ошибкой) и передаёт сервисам как `DB_USER`/`DB_PASSWORD`, `REDIS_PASSWORD`, `MINIO_*`. В конфигах Config Server у секретов нет дефолтов: плейсхолдеры резолвит клиент из своего окружения.
+- ✅ Redis с паролем: в образе нет env-переменной для пароля, включаем `redis-server --requirepass`; healthcheck авторизуется через `REDISCLI_AUTH`.
 - Внешний репо `nanomarket-config-repo` соответствует ветке `origin/dev` (Kafka, saga-service), а не master. Перед Этапом 2 разобрать, что из `dev` переиспользовать.
-- Gateway-маршруты описываем явно.
+- ✅ Gateway-маршруты описаны явно (`gateway-server.yml`), discovery locator выключен. Публичный API: `/api/v1/{products,brands,categories,carts,orders}/**` → `lb://<service>`. Внутренний `/api/v1/stocks/**` наружу не публикуется (Cart/Order ходят в product-service напрямую через Eureka). OpenAPI каждого сервиса: `/v3/api-docs/<service-id>`. Старые пути `/<service-id>/api/...` больше не работают.
 
 **0.7 Database per service.** Отдельные `product_db` и `order_db` с отдельными пользователями, init-скрипт в compose. Liquibase остаётся в каждом сервисе.
 

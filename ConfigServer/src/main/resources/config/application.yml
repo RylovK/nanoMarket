@@ -1,6 +1,7 @@
 # Shared by every Config Server client (app-specific files override these values).
 # Hosts default to docker-compose service names; override via env vars to run a service from the IDE,
 # e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5433.
+# Secrets (DB_USER/DB_PASSWORD, REDIS_PASSWORD, MINIO_*) have no defaults: compose passes them from .env.
 spring:
   threads:
     virtual:

@@ -3,6 +3,8 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 minio_data
+# local secrets for docker compose (template: .env.example)
+.env
 nanomarket_db_data
 redis_data
 
