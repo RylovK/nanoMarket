@@ -4,7 +4,7 @@ import jakarta.persistence.EntityNotFoundException;
 
 public class CategoryNotFoundException extends EntityNotFoundException {
 
-    public CategoryNotFoundException() {
-        super("Category not found");
+    public CategoryNotFoundException(Long id) {
+        super("Category %d not found".formatted(id));
     }
 }

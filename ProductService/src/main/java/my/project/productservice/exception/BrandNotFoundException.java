@@ -4,7 +4,7 @@ import jakarta.persistence.EntityNotFoundException;
 
 public class BrandNotFoundException extends EntityNotFoundException {
 
-    public BrandNotFoundException() {
-        super("Brand not found");
+    public BrandNotFoundException(Long id) {
+        super("Brand %d not found".formatted(id));
     }
 }

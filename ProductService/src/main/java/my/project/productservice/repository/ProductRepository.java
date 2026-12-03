@@ -1,18 +1,19 @@
 package my.project.productservice.repository;
 
+import my.project.productservice.crud.BaseEntityRepository;
 import my.project.productservice.dto.ProductAvailabilityDTO;
 import my.project.productservice.entity.Product;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 
-public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
+public interface ProductRepository extends BaseEntityRepository<Product> {
 
-    Optional<Product> findByNameAndDescription(String name, String description);
+    boolean existsByNameAndDescription(String name, String description);
+
+    boolean existsByNameAndDescriptionAndIdNot(String name, String description, Long id);
 
     Optional<ProductAvailabilityDTO> findAvailabilityById(Long id);
 

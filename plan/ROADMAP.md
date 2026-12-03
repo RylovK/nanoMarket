@@ -98,6 +98,18 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Параметр `sort` проверяется по whitelist (`@Pattern`: id, name, price, quantity + asc/desc), `page` и `size` проверяются на границы. На ошибку возвращается 400 со списком `errors`.
 - `equals/hashCode` перенесены в `BaseEntity`: сравнение по id и классу, `Hibernate.getClassLazy` для прокси, константный hashCode. Раньше был NPE на новых entity, а hashCode менялся после persist.
 - В `ProductReservationRequest` добавлен `@NotNull` для productId и quantity.
+- **Generic CRUD в ProductService** (пакет `crud`):
+  - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `validate*` / `before*`);
+  - `CrudMapper` + `CrudMapperConfig`: MapStruct никогда не копирует id и timestamps из запроса, непокрытые поля валят сборку;
+  - `BaseEntityRepository`.
+
+  DTO разделены на `XxxRequest` / `XxxResponse` / `XxxFilter`, фильтр уходит в `Specification`. Уникальность проверяется в сервисе и отдаёт 409; Spring Validator'ы удалены. `DataIntegrityViolationException` тоже даёт 409 (удаление используемого бренда). Сортировка проверяется по whitelist ресурса, пагинация через Spring Data `Pageable` (max size 100).
+
+  Изменения API:
+  - у товара `brandId`/`categoryId` вместо вложенных объектов;
+  - `GET /categories` отдаёт постраничный плоский список, дерево на `/categories/tree`;
+  - create → 201, delete → 204;
+  - загрузка изображения — multipart-поле `file`.
 
 **0.6 Конфигурация.**
 - ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
