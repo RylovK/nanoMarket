@@ -1,0 +1,16 @@
+# Shared by every Config Server client (app-specific files override these values).
+# Hosts default to docker-compose service names; override via env vars to run a service from the IDE,
+# e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5433.
+eureka:
+  instance:
+    preferIpAddress: true
+  client:
+    registerWithEureka: true
+    serviceUrl:
+      defaultZone: http://${EUREKA_HOST:eureka}:8070/eureka
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

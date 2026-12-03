@@ -29,7 +29,7 @@ The project utilizes the following technologies and tools:
 
 To run the project, you need:
 - **Docker** installed on your system.
-- Java 17
+- Java 25 (JDK 25+)
 
 1. Clone the repository:
    ```bash
@@ -47,7 +47,7 @@ To run the project, you need:
 ## Current State
 
 The project is currently under development. The following services are fully implemented:
-- **ConfigServer**: Centralized configuration management for all microservices using Spring Cloud Config.
+- **ConfigServer**: Centralized configuration management for all microservices using Spring Cloud Config (native profile, configs in `ConfigServer/src/main/resources/config`).
 - **EurekaServer**: Service discovery and registration, allowing microservices to dynamically locate each other.
 - **GatewayServer**: API Gateway built with Spring Cloud Gateway, utilizing Project Reactor for reactive request handling and Resilience4j for circuit breaking, rate limiting, and fault tolerance.
 - **ProductService**: Handles products, categories, brands, and inventory updates.
