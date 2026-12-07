@@ -1,0 +1,25 @@
+# Replaces src/main/resources/application.yml in the tests: test-classes come first on the classpath.
+# The tests run without Config Server and Eureka and import the configuration Config Server would serve
+# directly from its sources (the pom copies them to the test classpath, see testResources).
+spring:
+  application:
+    name: product-service
+  liquibase:
+    contexts: dev
+  config:
+    import:
+      - classpath:config-server/application.yml
+      - classpath:config-server/product-service.yml
+  cloud:
+    config:
+      enabled: false
+
+eureka:
+  client:
+    enabled: false
+
+# MinIO is not started in the tests: the client is only created, uploads are not tested.
+# Set like the env vars compose passes (product-service.yml reads ${MINIO_ROOT_USER}; imported files
+# take precedence over this one, so minio.* could not be overridden here directly).
+MINIO_ROOT_USER: test
+MINIO_ROOT_PASSWORD: test-password

@@ -147,11 +147,22 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - убраны `container_name` (имена даёт Compose: `nanomarket-postgres-1`), `tty`/`stdin_open` у Postgres.
 - На потом: ссылка на картинку `http://minio:9000/...` — внутренний адрес, а бакет закрыт. Нужны presigned URL или публичный доступ на чтение через Gateway.
 
-**0.9 Тесты.**
-- Testcontainers + `@ServiceConnection` (Postgres, Redis), WireMock для HTTP-клиентов.
-- Unit-тесты сервисов.
-- Интеграционный тест сценария оформления заказа и тест на конкурентный резерв (без overselling).
-- Покрытие меряем JaCoCo.
+**0.9 Тесты.** ✅ `./mvnw verify`: unit-тесты (`*Test`, surefire) и интеграционные (`*IT`, failsafe) на Testcontainers/WireMock, всего 58 тестов, около 1,5 минуты.
+- Интеграционные тесты идут без Config Server и Eureka. Тестовый `src/test/resources/application.yml` заменяет основной (test-classes стоят в classpath первыми) и импортирует конфиги из исходников Config Server: pom копирует `ConfigServer/src/main/resources/config` в test classpath. Так тесты работают на тех же настройках, что и прод (Resilience4j, таймауты, пагинация). Вариант `spring.cloud.config.enabled=false` не работает: импорт `configserver:` из основного файла всё равно разбирается и падает.
+- Testcontainers 2 + `@ServiceConnection`: Postgres (`postgres:17`, схему создаёт Liquibase, как в проде) и Redis. Контейнер — бин `@TestConfiguration`, живёт вместе с кэшированным Spring-контекстом.
+- WireMock (`wiremock-standalone` 3.x) подменяет соседние сервисы. Вызовы идут через настоящий стек: HTTP Service Client → LoadBalancer (simple discovery client вместо Eureka) → Resilience4j. Перед каждым тестом circuit breakers сбрасываются.
+- API-тесты через `MockMvcTester` (AssertJ, Spring Framework 7).
+- ProductService:
+  - `StockReservationIT`: 50 параллельных покупателей на 10 единиц → ровно 10 резервов, остаток 0 (без overselling); откат всего заказа, если не хватило одного товара; встречные заказы (a, b) и (b, a) без дедлока. Проверено: без сортировки по id Postgres отвечает `deadlock detected`;
+  - `ProductApiIT`: 201/404/409/400, ProblemDetail, ограничение `size` до 100, 409 при удалении используемого бренда;
+  - `ProductServiceImplTest`: порядок блокировок, not found или out of stock.
+- OrderService, `CheckoutIT` (сценарий оформления заказа): заказ сохранён, резерв отправлен, корзина очищена; пустая корзина → 422; нехватка остатка → 409; резерв отклонён (409 от product-service) → заказа нет, корзина цела; 5xx на availability → 3 попытки и 502; резерв не ретраится.
+- CartService, `CartApiIT` и `CartServiceImplTest`.
+- Покрытие: JaCoCo пишет unit и IT в один `target/jacoco.exec`, отчёт `target/site/jacoco/index.html` (инструкции: product ≈59%, cart ≈81%, order ≈65%). Mockito подключается как `-javaagent` (на JDK 21+ динамическая загрузка агента выдаёт предупреждение, в будущих JDK будет запрещена).
+- Найдено тестами и исправлено:
+  - лишний слой ретраев: RestClient по умолчанию брал Apache HttpClient 5 (приходит с eureka-client), а он сам повторяет GET на 503 через 1 с. Вместе с `@Retry` получалось 6 запросов вместо 3. Cart и Order переведены на JDK HttpClient (`spring.http.clients.imperative.factory: jdk`);
+  - в корзине `quantity` было `@Positive`, хотя 0 должен удалять товар (сервис это умеет, а API не пускал), а при `null` вылетал NPE и 500. Теперь `@NotNull @PositiveOrZero`.
+- На потом: после рестарта сервис становится ready раньше, чем клиент Eureka подтянет реестр, и первые ~30 с вызовы соседей дают 503. На Этапе 8 Eureka уходит, но для compose можно уменьшить `registry-fetch-interval-seconds`.
 
 **0.10 CI.** GitHub Actions: `./mvnw verify`, затем сборка образов и публикация в GHCR. Обновление зависимостей через Renovate или Dependabot.
 

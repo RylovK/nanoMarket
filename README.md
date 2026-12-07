@@ -56,6 +56,15 @@ The API is available through the gateway at `http://localhost:8072/api/v1/...`
 (`products`, `brands`, `categories`, `carts`, `orders`); OpenAPI docs of a service are at
 `http://localhost:8072/v3/api-docs/<service-id>`.
 
+## Tests
+
+```bash
+./mvnw verify
+```
+Runs unit tests (`*Test`) and integration tests (`*IT`). The integration tests start Postgres and Redis
+in Docker via Testcontainers (Docker must be running) and stub the neighbouring services with WireMock.
+Coverage report: `<module>/target/site/jacoco/index.html`.
+
 ## Current State
 
 The project is currently under development. The following services are fully implemented:

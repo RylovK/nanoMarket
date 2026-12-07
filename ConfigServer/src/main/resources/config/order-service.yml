@@ -15,6 +15,11 @@ spring:
         show_sql: true
 
   http:
+    clients:
+      imperative:
+        # JDK HttpClient instead of Apache HttpClient 5 (it comes with eureka-client and would be picked by default):
+        # Apache retries a GET answered with 503 once more after 1 s, on top of the Resilience4j retries.
+        factory: jdk
     serviceclient:
       # HTTP Service Client groups (see HttpClientsConfig). Without a read timeout a hung service blocks the caller forever.
       product-service:

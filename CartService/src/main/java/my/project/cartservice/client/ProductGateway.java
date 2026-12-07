@@ -27,18 +27,18 @@ public class ProductGateway {
     @Retry(name = PRODUCT_SERVICE)
     @CircuitBreaker(name = PRODUCT_SERVICE)
     public ProductAvailabilityDTO getProductAvailability(Long productId) {
-        return call(PRODUCT_SERVICE, () -> productClient.getProductAvailability(productId));
+        return call(() -> productClient.getProductAvailability(productId));
     }
 
     /**
      * Spring Cloud LoadBalancer throws {@link IllegalStateException} when Eureka has no instance of the service.
      * It is translated, so the client gets 503 instead of 500 (the circuit breaker still counts it as a failure).
      */
-    private static <T> T call(String serviceId, Supplier<T> call) {
+    private static <T> T call(Supplier<T> call) {
         try {
             return call.get();
         } catch (IllegalStateException e) {
-            throw new ServiceUnavailableException(serviceId, e);
+            throw new ServiceUnavailableException(PRODUCT_SERVICE, e);
         }
     }
 }
