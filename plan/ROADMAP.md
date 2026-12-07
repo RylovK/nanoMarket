@@ -4,11 +4,12 @@
 
 nanoMarket — учебный интернет-магазин на Spring Cloud (Java 17, Boot 3.4.0, Spring Cloud 2024.0, Maven multi-module):
 ConfigServer, EurekaServer, GatewayServer, ProductService (Postgres + MinIO), CartService (Redis), OrderService (Postgres).
-Цель: поднять скилл и усилить резюме. Нужно освежить проект и поэтапно внедрить Kafka, колоночную БД, полнотекстовый поиск,
+Цель: поднять скилл и усилить резюме. Нужно освежить проект и поэтапно внедрить Kafka, колоночную БД, wide-column БД, полнотекстовый поиск,
 observability (логи, метрики, трейсы), Keycloak, Outbox + Debezium, Schema Registry + Avro, Spring AI и Kubernetes.
 Каждая технология должна закрывать реальную задачу магазина, а не стоять для галочки.
 
 Выбранный стек: **Java 25 + Spring Boot 4.x**, **OpenTelemetry + Grafana LGTM**, **Elasticsearch**, **ClickHouse**,
+**Cassandra или ScyllaDB** (выбор отложен до Этапа 5, код одинаковый: CQL и тот же драйвер),
 **Kafka (KRaft) + Schema Registry/Avro + Debezium**, **Keycloak**, **Spring AI 2.1 (Ollama локально, облачная LLM профилем)**,
 **k8s (k3d/kind) + Helm**.
 
@@ -44,20 +45,23 @@ observability (логи, метрики, трейсы), Keycloak, Outbox + Debez
 ```
                  Keycloak (OIDC)
                       │ JWT
-Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / cart / order / search / analytics / assistant
+Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / cart / order / search / analytics / activity / assistant
                                                             │
   product-service ─(outbox→Debezium)─► product.events ───► search-service ──► Elasticsearch (BM25 + dense_vector)
   assistant-service ─(ChatClient + tools, JWT пользователя)─► search / product / cart / order
-         └──► Ollama: chat + embeddings (облачная LLM профилем)
+         ├──► Ollama: chat + embeddings (облачная LLM профилем)
+         └──► Cassandra/ScyllaDB (память диалога, keyspace assistant)
   order-service  ─(outbox→Debezium)─► order.events ──┬──► product-service (резерв/компенсация) ─► inventory.events ─► order-service
                                                      ├──► cart-service (очистка корзины)
                                                      ├──► notification-service (Mailpit)
                                                      └──► ClickHouse (Kafka Engine + MV) ◄── analytics-service (отчёты)
+  ProductViewed / CartItemAdded / order.events ─┬──► ClickHouse: агрегаты по всем пользователям (OLAP)
+                                                └──► activity-service ──► Cassandra/ScyllaDB: данные одного пользователя (TTL)
   Все сервисы ─OTLP─► OTel Collector ─► Tempo (трейсы) / Prometheus (метрики) / Loki (логи) ─► Grafana
   Kafka (KRaft) + Schema Registry (Avro) + Kafka Connect (Debezium)
 ```
 
-Новые сервисы: **search-service**, **analytics-service**, **notification-service**, **assistant-service**, плюс модуль **events-contracts** (Avro-схемы).
+Новые сервисы: **search-service**, **analytics-service**, **activity-service**, **notification-service**, **assistant-service**, плюс модуль **events-contracts** (Avro-схемы).
 Eureka и ConfigServer остаются для docker-compose. В k8s их отключаем профилем: там используются Service DNS и ConfigMaps.
 
 ---
@@ -127,13 +131,21 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - Данные переехали в именованный volume `postgres_data`: init-скрипты выполняются только на пустом каталоге данных, а старый `./nanomarket_db_data` (общая `nanomarket_db` под root) больше не используется.
 - Healthcheck `pg_isready -h localhost`: во время init временный сервер слушает только unix-сокет, поэтому сервисы не стартуют, пока базы не созданы.
 
-**0.8 Контейнеры.**
-- Образы собираем через `spring-boot:build-image` (buildpacks) или multi-stage Dockerfile на `eclipse-temurin:25-jre`: non-root, layered jar, опционально AOT cache JDK 25 для быстрого старта.
+**0.8 Контейнеры.** ✅
+- Один multi-stage `Dockerfile` в корне на все модули (`--build-arg MODULE=ProductService`), отдельные Dockerfile в модулях удалены:
+  - jar собирается внутри Docker (`eclipse-temurin:25-jdk`, кэш `~/.m2` через `RUN --mount=type=cache`), поэтому `./mvnw package` перед `docker compose up --build` больше не нужен;
+  - стадия сборки не зависит от `MODULE`, и BuildKit собирает reactor один раз на все шесть образов;
+  - jar раскладывается на слои (`java -Djarmode=tools ... extract --layers`): зависимости (~97 MB) кэшируются отдельно от кода приложения (~90 KB);
+  - runtime на `eclipse-temurin:25-jre`, пользователь `spring` (non-root), `curl` только для healthcheck.
+  - Выбран Dockerfile, а не buildpacks: всё видно в одном файле, не нужен тяжёлый Paketo builder.
+- AOT cache JDK 25 отложен: training run (`-XX:AOTCacheOutput` + `spring.context.exit=onRefresh`) поднимает контекст, а сервисам для этого нужны Config Server и БД. Раскладка `application.jar` + `lib/` уже подходит для него, вернёмся на Этапе 8.
 - Compose:
-  - разбиваем на профили `infra` / `apps` / `observability`;
-  - чиним MinIO и Redis;
-  - healthchecks переводим на `/actuator/health/readiness`;
-  - запускаем через `docker compose` v2.
+  - профили `infra` (Postgres, Redis, MinIO) и `apps` (Spring-сервисы), `observability` появится на Этапе 1. `COMPOSE_PROFILES=infra,apps` в `.env`, поэтому обычный `docker compose up` поднимает всё;
+  - healthchecks Spring-сервисов на `/actuator/health/readiness` (`management.endpoint.health.probes.enabled`), `depends_on: service_healthy`, общие настройки через YAML-якоря (`x-spring-service`, `x-readiness`). `docker compose up --wait` дожидается готовности всего стека;
+  - MinIO: официальные образы `minio/minio` больше не публикуются, перешли на `cgr.dev/chainguard/minio` (тот же сервер, собранный из исходников). Починены каталог данных (`server /data` вместо пути вне volume) и healthcheck (`mc ready`); загрузка картинок товара работает;
+  - Redis и MinIO хранят данные в именованных volumes вместо bind-каталогов `./redis_data` / `./minio_data`;
+  - убраны `container_name` (имена даёт Compose: `nanomarket-postgres-1`), `tty`/`stdin_open` у Postgres.
+- На потом: ссылка на картинку `http://minio:9000/...` — внутренний адрес, а бакет закрыт. Нужны presigned URL или публичный доступ на чтение через Gateway.
 
 **0.9 Тесты.**
 - Testcontainers + `@ServiceConnection` (Postgres, Redis), WireMock для HTTP-клиентов.
@@ -223,15 +235,35 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 ---
 
-## Этап 5. Колоночная БД: ClickHouse, аналитика (≈1–2 недели)
+## Этап 5. ClickHouse (аналитика) и Cassandra/ScyllaDB (активность пользователя) (≈2–3 недели)
 
+Один поток событий уходит в два хранилища с разными задачами: ClickHouse считает агрегаты по всем пользователям (OLAP),
+Cassandra/ScyllaDB быстро отдаёт данные конкретного пользователя (OLTP, wide-column).
+
+**5.1 ClickHouse: аналитика.**
 - ClickHouse в compose.
 - Ингест прямо из Kafka без кода: **Kafka Engine table** (`AvroConfluent` + Schema Registry), затем **Materialized View**, затем `MergeTree`, партиционирование по месяцу.
 - Агрегаты через `SummingMergeTree` / `AggregatingMergeTree` MV: выручка по дням, топ товаров, средний чек, воронка (просмотр → корзина → заказ). Для воронки добавляем события `ProductViewed` и `CartItemAdded`.
 - **analytics-service** (новый): REST-отчёты через `JdbcClient` + clickhouse-jdbc. Бизнес-дашборд в Grafana через ClickHouse datasource.
 - Эксперимент для понимания колоночного хранения: сгенерировать ~10M событий и сравнить одни и те же агрегаты в Postgres и ClickHouse (время и объём на диске).
 
-**Готово, когда:** после k6-прогона бизнес-дашборд в Grafana показывает выручку и топ товаров из ClickHouse, а эксперимент с цифрами описан в `docs/`.
+**5.2 Cassandra/ScyllaDB: activity-service (новый).**
+- Задача: «недавно просмотренные товары» и лента действий пользователя («смотрел, положил в корзину, заказал»).
+  Почему не Postgres: просмотров на порядки больше, чем заказов; читаются только «по пользователю, последние N»; старые записи удаляет TTL без cron и `DELETE`.
+- Выбор Cassandra 5 или ScyllaDB делаем на старте шага (лицензия Apache 2.0 и узнаваемость против меньшего потребления памяти; ScyllaDB с 2025 года source-available). В резюме пишем «Cassandra/ScyllaDB (CQL)».
+- Консьюмер Kafka читает те же события, что и ClickHouse: `ProductViewed`, `CartItemAdded`, `order.events`. Пользователь до Этапа 6 берётся из `customerId`, после него из `sub` JWT.
+- Моделирование от запросов (query-first), денормализация, своя таблица под каждый запрос:
+  - `recently_viewed`: partition key `user_id`, clustering `viewed_at DESC`, TTL 30 дней, повторный просмотр того же товара не плодит дубли;
+  - `user_activity`: partition key `(user_id, month)` (bucketing против неограниченно растущих партиций), clustering `occurred_at DESC`.
+- `TimeWindowCompactionStrategy` для таблиц с TTL; prepared statements; запись — это upsert, поэтому повторная доставка из Kafka идемпотентна без отдельной dedup-таблицы.
+- Spring Data Cassandra (`CassandraTemplate` / репозитории), схема создаётся CQL-миграциями (не `schema-action: create`).
+- REST: `/api/v1/activity/recently-viewed`, `/api/v1/activity/feed` через Gateway.
+- Эксперимент с кластером: временно 3 узла в compose, RF=3, `LOCAL_QUORUM`; гасим один узел — чтение и запись продолжают работать, при двух упавших — нет. Результат описан в `docs/`.
+- Тесты: Testcontainers (`CassandraContainer` + `@ServiceConnection`). Метрики драйвера в Grafana.
+
+**Готово, когда:**
+- после k6-прогона бизнес-дашборд в Grafana показывает выручку и топ товаров из ClickHouse, а эксперимент с цифрами описан в `docs/`;
+- `GET /api/v1/activity/recently-viewed` отдаёт последние просмотры пользователя, записи старше TTL исчезают сами, а эксперимент с отказом узла описан в `docs/`.
 
 ---
 
@@ -278,7 +310,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 **7.3 assistant-service (новый).**
 - `ChatClient` с системным промптом: консультант магазина, отвечает только по теме магазина.
 - Ответ стримится через SSE (`.stream().content()`). Маршрут Gateway `/api/v1/assistant/**`.
-- Память диалога: `MessageWindowChatMemory` + `ChatMemoryRepository` (JDBC в своей `assistant_db` или Redis), подключается через `MessageChatMemoryAdvisor`. conversationId строится от `sub` из JWT.
+- Память диалога: `MessageWindowChatMemory` + `CassandraChatMemoryRepository` (Spring AI) в кластере из Этапа 5, отдельный keyspace `assistant`: partition key `conversationId`, сообщения отсортированы по времени, старые диалоги удаляет TTL. Подключается через `MessageChatMemoryAdvisor`. conversationId строится от `sub` из JWT.
 - Структурированный ответ (`.entity(...)`): текст плюс список productId, чтобы UI рисовал карточки товаров.
 
 **7.4 Tool calling.**
@@ -324,6 +356,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - **CloudNativePG**: Postgres;
   - **ECK**: Elasticsearch;
   - **Altinity ClickHouse operator**;
+  - **K8ssandra** или **Scylla Operator** (по выбору из Этапа 5);
   - Keycloak и Redis через официальные charts;
   - Schema Registry.
 - assistant-service разворачивается тем же общим chart. Ollama в кластере опциональна (на CPU медленно), иначе включаем профиль `cloud-llm`.
@@ -346,7 +379,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - `CartService/.../service/impl/CartServiceImpl.java`, `entity/Cart.java`: очистка по событию, UUID пользователя.
 - `*/src/main/resources/db/changelog/db.changelog-master.yaml`: outbox, `processed_events`, `@Version`, UUID.
 - `SearchService/`: embeddings и гибридный поиск. `AssistantService/` (+ `src/main/resources/knowledge/`), `ConfigServer/src/main/resources/config/assistant-service.yml`: AI-ассистент.
-- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`, `docs/adr/`.
+- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `ActivityService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`, `docs/adr/`.
 
 ## Проверка (сквозная, после каждого этапа)
 
@@ -357,7 +390,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
    - ADMIN создаёт товар, товар находится через search;
    - CUSTOMER спрашивает ассистента, тот находит товар по описанию и добавляет его в корзину;
    - CUSTOMER оформляет заказ;
-   - заказ становится CONFIRMED, корзина пуста, письмо пришло в Mailpit, продажа есть в ClickHouse.
+   - заказ становится CONFIRMED, корзина пуста, письмо пришло в Mailpit, продажа есть в ClickHouse, просмотр и заказ видны в ленте активности.
 4. В Grafana: один трейс через gateway → order → Kafka → product, логи находятся по traceId, consumer lag ≈ 0, AI-дашборд показывает токены и latency.
 5. На Этапе 8 тот же сценарий проходит в k3d.
 
@@ -367,8 +400,9 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 - «устранил overselling и dual-write через сагу + transactional outbox (Debezium)»;
 - «полнотекстовый поиск с морфологией и фасетами на Elasticsearch, CQRS read model из Kafka»;
 - «аналитика на ClickHouse с ингестом из Kafka»;
+- «лента активности и недавно просмотренные товары на Cassandra/ScyllaDB из того же потока Kafka: query-first модель, TTL + TWCS, RF=3 / LOCAL_QUORUM»;
 - «сквозная трассировка на OpenTelemetry»;
-- «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
+- «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), память диалога в Cassandra, RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
 - «деплой в Kubernetes через Helm и операторы».
 
 **Порядок работы:** начинаем с Этапа 0, шаг 0.1. Каждый шаг идёт отдельной веткой и PR, коммиты делаю только по твоей команде.
