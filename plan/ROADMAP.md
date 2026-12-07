@@ -164,7 +164,12 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
   - в корзине `quantity` было `@Positive`, хотя 0 должен удалять товар (сервис это умеет, а API не пускал), а при `null` вылетал NPE и 500. Теперь `@NotNull @PositiveOrZero`.
 - На потом: после рестарта сервис становится ready раньше, чем клиент Eureka подтянет реестр, и первые ~30 с вызовы соседей дают 503. На Этапе 8 Eureka уходит, но для compose можно уменьшить `registry-fetch-interval-seconds`.
 
-**0.10 CI.** GitHub Actions: `./mvnw verify`, затем сборка образов и публикация в GHCR. Обновление зависимостей через Renovate или Dependabot.
+**0.10 CI.** ✅ GitHub Actions (`.github/workflows/ci.yml`), бейдж в README.
+- Job `build` на каждый PR и push в master: Temurin 25 с кэшем `~/.m2`, `./mvnw -B verify` (unit-тесты и Testcontainers на Docker раннера). Отчёты тестов (особенно полезны при падении) и JaCoCo прикладываются к запуску как артефакты, таблица покрытия выводится в summary запуска. `concurrency` отменяет устаревший прогон при новом push.
+- Job `images` только после push в master и только если `build` зелёный. Матрица из 6 модулей, тот же корневой `Dockerfile`, `docker/build-push-action` с кэшем слоёв `type=gha`. Публикация в GHCR `ghcr.io/<owner>/nanomarket-<service>` с тегами `latest` и `sha-<commit>`, авторизация встроенным `GITHUB_TOKEN` (`packages: write` только у этого job). OCI-label `org.opencontainers.image.source` привязывает пакет к репозиторию.
+- Dependabot (`.github/dependabot.yml`): раз в неделю PR с обновлениями Maven, базовых образов в `Dockerfile` и `docker-compose.yml`, GitHub Actions. Minor и patch группируются в один PR на экосистему, major приходят по одному. Выбран Dependabot, а не Renovate: встроен в GitHub, ничего не нужно ставить.
+- Workflow проверен `actionlint`; первый настоящий прогон будет на PR.
+- Вручную в GitHub: Settings → Branches, правило для `master` с обязательной проверкой «Build and test». Образы в GHCR по умолчанию приватные; для Этапа 8 сделать их публичными или дать кластеру токен на чтение.
 
 **0.11 Документация.** README, диаграмма архитектуры (mermaid/C4), каталог `docs/adr/` для архитектурных решений (ADR).
 

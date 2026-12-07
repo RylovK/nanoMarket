@@ -1,0 +1,134 @@
+# Continuous integration:
+#   - every pull request and push to master: build + unit and integration tests (Testcontainers needs the
+#     runner's Docker), test and coverage reports as artifacts, coverage table in the run summary;
+#   - push to master only, after the tests have passed: a Docker image of every module is published to GHCR.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request cancels the run that is still in progress
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege for GITHUB_TOKEN; the images job widens it for itself
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          # caches ~/.m2/repository, keyed by the hash of the pom files
+          cache: maven
+
+      - name: Unit and integration tests
+        run: ./mvnw -B -ntp verify
+
+      - name: Coverage summary
+        if: success()
+        run: |
+          {
+            echo "### Coverage (JaCoCo, unit + integration tests)"
+            echo "| Module | Instructions | Branches |"
+            echo "|---|---|---|"
+            for csv in */target/site/jacoco/jacoco.csv; do
+              module=${csv%%/*}
+              # columns: ..., INSTRUCTION_MISSED (4), INSTRUCTION_COVERED (5), BRANCH_MISSED (6), BRANCH_COVERED (7), ...
+              awk -F, -v module="$module" 'NR > 1 { im += $4; ic += $5; bm += $6; bc += $7 }
+                END {
+                  printf "| %s | %.0f%% | %s |\n", module, 100 * ic / (im + ic),
+                         (bm + bc) ? sprintf("%.0f%%", 100 * bc / (bm + bc)) : "n/a"
+                }' "$csv"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test reports
+        # most useful when a test failed: the report shows which one and why
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            */target/surefire-reports/
+            */target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload coverage reports
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-reports
+          path: '*/target/site/jacoco/'
+          retention-days: 14
+
+  images:
+    name: Publish image (${{ matrix.image }})
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io with GITHUB_TOKEN
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: ConfigServer,   image: config-server }
+          - { module: EurekaServer,   image: eureka-server }
+          - { module: GatewayServer,  image: gateway-server }
+          - { module: ProductService, image: product-service }
+          - { module: CartService,    image: cart-service }
+          - { module: OrderService,   image: order-service }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image name
+        id: image
+        # an image reference must be lowercase, the repository owner may not be
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nanomarket-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          # sha-<short commit> for an exact version, latest for the current master
+          tags: |
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          build-args: MODULE=${{ matrix.module }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          # OCI labels, among them org.opencontainers.image.source: links the package to this repository
+          labels: ${{ steps.meta.outputs.labels }}
+          # layer cache in the GitHub Actions cache, one scope per image
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

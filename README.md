@@ -1,5 +1,7 @@
 # Nanomarket
 
+[![CI](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml/badge.svg)](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml)
+
 **Nanomarket** is my own educational project for an online store built using a microservices architecture.
 
 ## Project Overview
@@ -64,6 +66,10 @@ The API is available through the gateway at `http://localhost:8072/api/v1/...`
 Runs unit tests (`*Test`) and integration tests (`*IT`). The integration tests start Postgres and Redis
 in Docker via Testcontainers (Docker must be running) and stub the neighbouring services with WireMock.
 Coverage report: `<module>/target/site/jacoco/index.html`.
+
+CI (GitHub Actions, `.github/workflows/ci.yml`) runs the same `./mvnw verify` on every pull request and push
+to master. After a push to master it publishes the images to GHCR: `ghcr.io/rylovk/nanomarket-<service>`
+with the tags `latest` and `sha-<commit>`. Dependabot opens weekly pull requests with dependency updates.
 
 ## Current State
 

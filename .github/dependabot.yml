@@ -1,0 +1,38 @@
+# Weekly pull requests with dependency updates; CI checks each of them.
+# Minor and patch updates are grouped into one pull request per ecosystem, major updates come one by one.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      maven-minor-and-patch:
+        update-types: [ minor, patch ]
+
+  # base images in the root Dockerfile (eclipse-temurin)
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker-images:
+        update-types: [ minor, patch ]
+
+  # infrastructure images in docker-compose.yml (postgres, redis)
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      compose-images:
+        update-types: [ minor, patch ]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: [ "*" ]
