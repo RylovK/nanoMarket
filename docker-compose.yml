@@ -23,7 +23,7 @@ x-readiness: &readiness
 services:
   # ---------------------------------------------------------------- infra
   postgres:
-    image: postgres:17
+    image: postgres:19
     profiles: [ infra ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set it in .env, see .env.example}
