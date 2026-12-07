@@ -7,12 +7,22 @@ spring:
     virtual:
       # Request handling (Tomcat), @Async and scheduling run on virtual threads (Java 21+).
       enabled: true
+  cloud:
+    loadbalancer:
+      cache:
+        # how long the instances of a service are cached (35s by default), an empty list included
+        ttl: 5s
 
+# Discovery delays are shortened from about a minute to seconds: a started or restarted service becomes visible
+# to its neighbours almost at once. The defaults suit large production registries; here Eureka serves only
+# docker compose (Kubernetes replaces it in Stage 8). See also eureka-server.yml.
 eureka:
   instance:
     preferIpAddress: true
   client:
     registerWithEureka: true
+    # how often the client downloads the registry (30s by default)
+    registryFetchIntervalSeconds: 5
     serviceUrl:
       defaultZone: http://${EUREKA_HOST:eureka}:8070/eureka
 
