@@ -58,6 +58,19 @@ The API is available through the gateway at `http://localhost:8072/api/v1/...`
 (`products`, `brands`, `categories`, `carts`, `orders`); OpenAPI docs of a service are at
 `http://localhost:8072/v3/api-docs/<service-id>`.
 
+### Upgrading Postgres
+
+A new major version of Postgres cannot read the data directory of the previous one. The image keeps each
+cluster in `/var/lib/postgresql/<major>/docker` inside the `postgres_data` volume, so after a major upgrade
+the server starts with a new empty cluster and the old one stays unused next to it. The local data is for
+development only, so the simplest way is to recreate the volumes and fill the shop again via the API:
+```bash
+docker compose down -v
+docker compose up --build -d --wait
+```
+To keep the data, dump it with the old version first (`docker compose exec postgres pg_dumpall -U <user> > dump.sql`)
+and restore it into the new one (`psql -f`). Dependabot does not propose Postgres majors for this reason.
+
 ## Tests
 
 ```bash
@@ -65,6 +78,7 @@ The API is available through the gateway at `http://localhost:8072/api/v1/...`
 ```
 Runs unit tests (`*Test`) and integration tests (`*IT`). The integration tests start Postgres and Redis
 in Docker via Testcontainers (Docker must be running) and stub the neighbouring services with WireMock.
+The container images are read from `docker-compose.yml`, so tests and the local environment run the same versions.
 Coverage report: `<module>/target/site/jacoco/index.html`.
 
 CI (GitHub Actions, `.github/workflows/ci.yml`) runs the same `./mvnw verify` on every pull request and push

@@ -1,7 +1,7 @@
 package my.project.productservice.service.impl;
 
 import io.minio.*;
-import io.minio.errors.*;
+import io.minio.errors.MinioException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.service.FileUploadService;
@@ -10,8 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.security.InvalidKeyException;
-import java.security.NoSuchAlgorithmException;
 import java.util.UUID;
 
 @Service
@@ -58,12 +56,12 @@ public class MinioClientService implements FileUploadService {
                             .bucket(bucketName)
                             .object(uniqueFileName)
                             .contentType(file.getContentType())
-                            .stream(file.getInputStream(), file.getSize(), -1)
+                            .stream(file.getInputStream(), file.getSize(), null)
                             .build());
             String urlToFile = endpoint + "/" + objectWriteResponse.bucket() + "/" + objectWriteResponse.object();
             log.info("File uploaded to Minio: {}", urlToFile);
             return urlToFile;
-        } catch (IOException | NoSuchAlgorithmException | InvalidKeyException | ServerException | InsufficientDataException | ErrorResponseException | InvalidResponseException | XmlParserException | InternalException exception) {
+        } catch (IOException | MinioException exception) {
             log.error("Error occurred during file upload", exception);
             throw new RuntimeException("Failed to upload file", exception);
         }

@@ -18,7 +18,8 @@ eureka:
   client:
     enabled: false
 
-# MinIO is not started in the tests: the client is only created, uploads are not tested.
+# The Spring tests do not start MinIO: the client is only created. Uploads are tested by MinioClientServiceIT
+# against its own MinIO container.
 # Set like the env vars compose passes (product-service.yml reads ${MINIO_ROOT_USER}; imported files
 # take precedence over this one, so minio.* could not be overridden here directly).
 MINIO_ROOT_USER: test
