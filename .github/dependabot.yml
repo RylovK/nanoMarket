@@ -20,11 +20,16 @@ updates:
       docker-images:
         update-types: [ minor, patch ]
 
-  # infrastructure images in docker-compose.yml (postgres, redis)
+  # infrastructure images in docker-compose.yml (postgres, redis; minio is pinned to latest);
+  # the integration tests read postgres and redis from compose, so CI checks these updates for real
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # a new Postgres major cannot read the old data directory: upgrade it by hand (README, "Upgrading Postgres")
+      - dependency-name: postgres
+        update-types: [ "version-update:semver-major" ]
     groups:
       compose-images:
         update-types: [ minor, patch ]

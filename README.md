@@ -1,87 +1,99 @@
-# Nanomarket
+# nanoMarket
 
 [![CI](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml/badge.svg)](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml)
 
-**Nanomarket** is my own educational project for an online store built using a microservices architecture.
+A learning project: an online shop built as Spring Cloud microservices. Every technology here solves a real
+task of the shop, and the project grows stage by stage towards Kafka, observability, search, analytics and Kubernetes
+(see [Roadmap](#roadmap)).
 
-## Project Overview
+**Stack:** Java 25, Spring Boot 4.2, Spring Cloud 2026.0 (Config Server, Eureka, Gateway, LoadBalancer,
+HTTP Service Clients), Resilience4j, Spring Data JPA, Liquibase, MapStruct, PostgreSQL, Redis, MinIO,
+Docker Compose, Testcontainers, WireMock, JaCoCo, GitHub Actions.
 
-The system based on Spring Cloud framework and consists of the following services:
-- **ConfigServer**: Centralized configuration service.
-- **EurekaServer**: Service registry and discovery server.
-- **GatewayServer**: API Gateway that routes requests to appropriate microservices, providing authentication, rate limiting, and request filtering.
-- **ProductService**: Manages products, categories, brands, product images, and inventory updates during order placement.
-- **CartService**: Handles user shopping carts, leveraging Redis for data storage.
-- **OrderService**: Processes customer orders from the cart, verifies product availability, assigns order numbers, and clears the cart upon completion.
+## Architecture
 
-## Technologies
+```mermaid
+flowchart TB
+    client([Client]) -->|"/api/v1/**"| gateway[Gateway Server]
+    config[Config Server] -.->|configuration| apps
+    eureka[Eureka Server] -.->|discovery| apps
 
-The project utilizes the following technologies and tools:
-- **Languages and Frameworks**: Java 25, Spring Boot 4, Spring Data, Spring Cloud (HTTP Service Clients for inter-service calls).
-- **Containerization**: Docker, Docker Compose.
-- **Monitoring and Resilience**: Actuator, Resilience4j.
-- **Data Storage**: PostgreSQL, Redis, MinIO.
-- **Development Utilities**: AOP, Lombok, MapStruct, Liquibase, Swagger, OpenAPI 3.0.
+    subgraph apps[Spring services]
+        gateway --> product[Product Service]
+        gateway --> cart[Cart Service]
+        gateway --> order[Order Service]
+        order -->|cart| cart
+        cart -->|stock| product
+        order -->|stock, reservation| product
+    end
 
+    product --> productdb[(Postgres<br/>product_db)]
+    product --> minio[(MinIO<br/>images)]
+    cart --> redis[(Redis<br/>carts)]
+    order --> orderdb[(Postgres<br/>order_db)]
+```
 
+| Service | Port | Responsibility |
+|---|---|---|
+| Gateway Server | 8072 | Single entry point, routes `/api/v1/**` to the services |
+| Product Service | 8081 | Catalogue (products, brands, categories), images, stock and its reservation |
+| Cart Service | 8082 | Shopping carts in Redis, checks stock when an item is added |
+| Order Service | 8083 | Checkout: builds the order from the cart, reserves the stock, clears the cart |
+| Config Server | 8071 | Configuration of all services (`ConfigServer/src/main/resources/config`) |
+| Eureka Server | 8070 | Service registry |
 
-## Setup Instructions
+More: [architecture and the checkout flow](docs/architecture.md), [architecture decisions (ADR)](docs/adr/README.md).
 
-### Prerequisites
+## Getting started
 
-To run the project, you need **Docker** with Compose v2. The images are built inside Docker
-(multi-stage `Dockerfile` at the root), so no local JDK is required. Java 25 is needed only to build or run
-the services outside Docker.
+You need **Docker** with Compose v2. The jars are built inside Docker, so no local JDK is required
+(Java 25 is needed only to run the tests or the services from the IDE).
 
-1. Clone the repository:
-    ```bash
-    git clone https://github.com/RylovK/nanoMarket.git
-    cd nanoMarket
-    ```
+```bash
+git clone https://github.com/RylovK/nanoMarket.git
+cd nanoMarket
+cp .env.example .env              # local secrets, git-ignored: set your values
+docker compose up --build -d --wait
+./scripts/e2e.sh                  # smoke test: product -> cart -> order
+```
 
-2. Create the local secrets file and set your values (it is git-ignored):
-    ```bash
-    cp .env.example .env
-    ```
+- API through the gateway: `http://localhost:8072/api/v1/{products,brands,categories,carts,orders}`.
+- OpenAPI of a service: `http://localhost:8072/v3/api-docs/<service-id>`, e.g. `product-service`.
+- Eureka dashboard: `http://localhost:8070`, MinIO console: `http://localhost:9001`.
+- Infrastructure only, to run the services from the IDE: `docker compose --profile infra up -d`.
+- The databases start empty; after a Postgres major upgrade recreate them with `docker compose down -v`.
 
-3. Build the images and start the shop; `--wait` returns when every container is healthy:
-    ```bash
-    docker compose up --build -d --wait
-    ```
-
-Compose profiles (`COMPOSE_PROFILES` in `.env`, `infra,apps` by default):
-- `infra`: Postgres, Redis, MinIO. To run the services from the IDE: `docker compose --profile infra up -d`;
-- `apps`: Config Server, Eureka, the services and the gateway. It needs `infra`;
-- `observability`: will appear in Stage 1.
-
-The API is available through the gateway at `http://localhost:8072/api/v1/...`
-(`products`, `brands`, `categories`, `carts`, `orders`); OpenAPI docs of a service are at
-`http://localhost:8072/v3/api-docs/<service-id>`.
-
-## Tests
+Tests (Docker must be running):
 
 ```bash
 ./mvnw verify
 ```
-Runs unit tests (`*Test`) and integration tests (`*IT`). The integration tests start Postgres and Redis
-in Docker via Testcontainers (Docker must be running) and stub the neighbouring services with WireMock.
-Coverage report: `<module>/target/site/jacoco/index.html`.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) runs the same `./mvnw verify` on every pull request and push
-to master. After a push to master it publishes the images to GHCR: `ghcr.io/rylovk/nanomarket-<service>`
-with the tags `latest` and `sha-<commit>`. Dependabot opens weekly pull requests with dependency updates.
+Unit tests and integration tests on Testcontainers (Postgres, Redis, MinIO; the images are taken from
+`docker-compose.yml`) with WireMock in place of the neighbouring services. Coverage report:
+`<module>/target/site/jacoco/index.html`.
 
-## Current State
+## What is done
 
-The project is currently under development. The following services are fully implemented:
-- **ConfigServer**: Centralized configuration management for all microservices using Spring Cloud Config (native profile, configs in `ConfigServer/src/main/resources/config`).
-- **EurekaServer**: Service discovery and registration, allowing microservices to dynamically locate each other.
-- **GatewayServer**: API Gateway built with Spring Cloud Gateway, utilizing Project Reactor for reactive request handling and Resilience4j for circuit breaking, rate limiting, and fault tolerance.
-- **ProductService**: Handles products, categories, brands, and inventory updates.
-- **CartService**: Manages user carts using Redis.
-- **OrderService**: Processes orders, verifies product availability, and clears carts after order completion.
+Stage 0: modernization of the original Java 17 / Spring Boot 3.4 project.
 
-## Future Plans
-Integrate **Keycloak with OAuth2** for user authentication and authorization.
-Add centralized logging and tracing using **ELK stack**.
-Transition to an event-driven architecture with **Kafka** or **RabbitMQ**.
+- Java 25 with virtual threads, Spring Boot 4, Spring Cloud 2026;
+- reliable checkout: consistent stock reservation, careful retries and circuit breakers, standard error responses;
+- a database per service, configuration in the repository, secrets out of git;
+- containers built from one Dockerfile, the whole shop starts with one command;
+- integration tests on real infrastructure (Testcontainers), an end-to-end test of the running shop, CI with image
+  publishing, automatic dependency updates;
+- documentation: architecture diagrams and decision records.
+
+## Roadmap
+
+The detailed plan (in Russian) is in [plan/ROADMAP.md](plan/ROADMAP.md).
+
+1. **Observability:** OpenTelemetry, Grafana LGTM (Tempo, Prometheus, Loki), structured logs.
+2. **Kafka:** event-driven checkout as a saga, notifications of order status changes.
+3. **Reliable events:** transactional outbox with Debezium, Avro and Schema Registry.
+4. **Search:** Elasticsearch instead of `LIKE` queries.
+5. **Analytics and activity:** ClickHouse for reports, Cassandra/ScyllaDB for recently viewed products.
+6. **Security:** Keycloak, OAuth2 at the gateway, the customer taken from the JWT.
+7. **Spring AI:** hybrid search and a shop assistant with tools and RAG.
+8. **Kubernetes:** k3d, Helm charts, the platform instead of Eureka and Config Server.

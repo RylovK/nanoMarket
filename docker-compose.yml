@@ -23,7 +23,7 @@ x-readiness: &readiness
 services:
   # ---------------------------------------------------------------- infra
   postgres:
-    image: postgres:17
+    image: postgres:19
     profiles: [ infra ]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set it in .env, see .env.example}
@@ -33,12 +33,14 @@ services:
       PRODUCT_DB_PASSWORD: ${PRODUCT_DB_PASSWORD:?set it in .env, see .env.example}
       ORDER_DB_USER: ${ORDER_DB_USER:?set it in .env, see .env.example}
       ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?set it in .env, see .env.example}
-      PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      # runs only on an empty volume
+      # Since Postgres 18 the image keeps data in /var/lib/postgresql/<major>/docker (PGDATA),
+      # so the volume is mounted one level up: after a major upgrade the old cluster stays next to the new one.
+      # A new major cannot read the old cluster: see "Upgrading Postgres" in README.
+      - postgres_data:/var/lib/postgresql
+      # runs only when the cluster is created (empty PGDATA)
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
     deploy:
       resources:
@@ -95,7 +97,7 @@ services:
     networks: [ backend ]
 
   redis:
-    image: redis:7.4.1
+    image: redis:8.12.0
     profiles: [ infra ]
     environment:
       # read by redis-cli in the healthcheck

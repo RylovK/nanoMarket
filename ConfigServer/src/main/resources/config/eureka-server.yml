@@ -11,3 +11,5 @@ eureka:
       defaultZone: http://${eureka.instance.hostname}:${server.port}/eureka/
   server:
     waitTimeInMsWhenSyncEmpty: 5
+    # how often the server refreshes the registry it answers clients from (30s by default): see application.yml
+    responseCacheUpdateIntervalMs: 5000

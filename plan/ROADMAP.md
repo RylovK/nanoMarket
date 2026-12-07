@@ -2,8 +2,8 @@
 
 ## Context
 
-nanoMarket — учебный интернет-магазин на Spring Cloud (Java 17, Boot 3.4.0, Spring Cloud 2024.0, Maven multi-module):
-ConfigServer, EurekaServer, GatewayServer, ProductService (Postgres + MinIO), CartService (Redis), OrderService (Postgres).
+nanoMarket — учебный интернет-магазин на Spring Cloud: ConfigServer, EurekaServer, GatewayServer, ProductService (Postgres + MinIO),
+CartService (Redis), OrderService (Postgres). Исходно Java 17 / Boot 3.4 без тестов, с багами в оформлении заказа.
 Цель: поднять скилл и усилить резюме. Нужно освежить проект и поэтапно внедрить Kafka, колоночную БД, wide-column БД, полнотекстовый поиск,
 observability (логи, метрики, трейсы), Keycloak, Outbox + Debezium, Schema Registry + Avro, Spring AI и Kubernetes.
 Каждая технология должна закрывать реальную задачу магазина, а не стоять для галочки.
@@ -12,31 +12,6 @@ observability (логи, метрики, трейсы), Keycloak, Outbox + Debez
 **Cassandra или ScyllaDB** (выбор отложен до Этапа 5, код одинаковый: CQL и тот же драйвер),
 **Kafka (KRaft) + Schema Registry/Avro + Debezium**, **Keycloak**, **Spring AI 2.1 (Ollama локально, облачная LLM профилем)**,
 **k8s (k3d/kind) + Helm**.
-
----
-
-## Что нашёл в проекте (это вход для Этапа 0)
-
-**Сборка и инфраструктура**
-- Корневой `pom.xml` импортирует Boot BOM вместо `<parent>`. Spring Cloud BOM продублирован в каждом модуле, версии lombok, mapstruct, liquibase и springdoc захардкожены по модулям. `liquibase-maven-plugin` подключён как dependency, есть лишние milestone-репозитории.
-- В корневом pom стоит `spring-boot-starter-web` для **всех** модулей, включая реактивный GatewayServer: MVC конфликтует с Spring Cloud Gateway.
-- `com.spotify:dockerfile-maven-plugin` архивирован и пушит образ на `install`. В каждом модуле лежит свой `mvnw`.
-- Dockerfile: `openjdk:17.0.1-jdk-slim` (образ deprecated), внутри полный JDK, процесс от root, jar собирается вне Docker.
-- `docker-compose.yml`: у MinIO том `./minio_data:/data`, а сервер запущен с `/minio-image/storage`, поэтому данные не сохраняются. `REDIS_PASSWORD` не применяется. Product и Order делят одну БД `nanomarket_db` (shared database anti-pattern).
-- Конфиги живут во внешнем git-репо `nanomarket-config-repo`, а частичные копии в `ConfigServer/src/main/resources/config/*.yml` расходятся с ним (там `localhost`). Секреты лежат в открытом виде.
-- Тестов фактически нет: только `contextLoads`.
-
-**Баги в бизнес-логике**
-- `OrderService/.../service/impl/ProductReservationServiceImpl.java`:
-  - `@Bulkhead`, `@CircuitBreaker` и `@Retry` висят на **private** методах `reserveProducts` и `getProductAvailability`. Spring AOP через прокси их не видит, аннотации не срабатывают.
-  - `fallbackCheckStockAndReserveProducts` возвращает пустой `OrderEntity`, `OrderController.createOrder` его сохраняет. В итоге клиент получает 200 и пустой заказ с total=0.
-  - `@Retry` на всём `checkStockAndReserveProducts` неидемпотентен: повтор после успешного reserve зарезервирует товар второй раз. Компенсации тоже нет: если упадут `clearCart` или `save`, остатки уже списаны, а заказа нет. Это решается сагой на Этапе 2.
-- `ProductService/.../service/impl/ProductServiceImpl.reserveProducts`: read-modify-write без блокировок, при параллельных заказах возможен overselling.
-- `ProductController.getProducts`: `sort` парсится вручную через `split(",")`. Значение без запятой даёт 500, имя поля не валидируется.
-- `Product.equals/hashCode` берут `getId()`, у нового объекта это NPE.
-- Аутентификации нет: `customerId` и `cartId` приходят от клиента, `CartController` отдаёт entity.
-- В `OrderServiceImpl.updateOrderStatus` стоит `//TODO: add logic for statuses processing(message sending?)`. Это естественная точка входа для Kafka.
-- `ProductSpecification` ищет через `LIKE %name%`. Это естественная точка входа для Elasticsearch.
 
 ---
 
@@ -66,114 +41,28 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 ---
 
-## Этап 0. Подготовка и модернизация (≈2–3 недели)
+## Этап 0. Подготовка и модернизация ✅
 
-Каждый шаг делаем отдельной веткой и отдельным PR, после каждого шага проект собирается и проходит тесты.
+Архитектурные решения этапа описаны в `docs/adr/` (0002–0007), устройство системы в `docs/architecture.md`.
 
-**0.1 Чистка сборки.** Корневой `pom.xml`:
-- `spring-boot-starter-parent` ставим как `<parent>`, Spring Cloud BOM подключаем один раз в root `dependencyManagement`, версии библиотек выносим в `<properties>`.
-- Убираем `starter-web` из root, spotify-плагин, milestone-репо, `liquibase-maven-plugin` из dependencies. Оставляем один `mvnw` в корне.
-- Добавляем `maven-enforcer-plugin` (версия Java, dependency convergence).
+- **0.1 Сборка.** ✅ `spring-boot-starter-parent`, один Spring Cloud BOM, версии в `<properties>`, enforcer, один `mvnw` в корне.
+- **0.2 Java 25.** ✅ Заодно Boot 3.5 (Boot 3.4 не поддерживает Java 25).
+- **0.3 Boot 4.2 + Spring Cloud 2026.0.** ✅ Черновик миграции сделан OpenRewrite и вычищен вручную. OpenFeign заменён на HTTP Service Clients.
+- **0.4 Современная Java и Spring.** ✅ Virtual threads, DTO на records, ошибки в формате `ProblemDetail` с корректными HTTP-кодами.
+- **0.5 Баги.** ✅ Атомарный резерв товара без overselling и дедлоков; Resilience4j на рабочих местах, без fallback'ов и без ретрая неидемпотентного резерва; валидация входа. Generic CRUD в ProductService.
+- **0.6 Конфигурация.** ✅ Конфиги Config Server в монорепо (native), секреты в `.env`, явные маршруты Gateway (`/api/v1/**`).
+- **0.7 Database per service.** ✅ `product_db` и `order_db` со своими ролями, создаются init-скриптом Postgres.
+- **0.8 Контейнеры.** ✅ Один multi-stage Dockerfile со слоями и non-root, профили compose `infra`/`apps`, readiness-healthchecks, MinIO от Chainguard.
+- **0.9 Тесты.** ✅ Unit + интеграционные на Testcontainers и WireMock (конкурентный резерв, ретраи, коды ошибок), JaCoCo. Образы для тестов берутся из `docker-compose.yml`.
+- **0.10 CI.** ✅ GitHub Actions: сборка и тесты на каждый PR, параллельно e2e на поднятом compose (`scripts/e2e.sh`), публикация образов в GHCR из master, Dependabot.
+- **0.11 Документация.** ✅ README, `docs/architecture.md` (mermaid), ADR, e2e-скрипт `scripts/e2e.sh`. Задержки обнаружения в Eureka и LoadBalancer сокращены до 5 с: после старта сервисы видят друг друга за секунды, а не за минуту.
 
-**0.2 Java 25.** ✅ `java.version=25`, Lombok 1.18.48, Maven Wrapper 3.9.15, образы на `eclipse-temurin:25-jre`.
-- Boot 3.4 Java 25 не поддерживает (Byte Buddy/ASM), поэтому сюда же вошёл переход на **Boot 3.5.16 + Spring Cloud 2025.0.3**.
-- Заодно сделана часть 0.6: внешний config-репо заменён локальным (см. 0.6).
-
-**0.3 Spring Boot 3.5 → 4.x.** ✅ **Boot 4.2.0 + Spring Cloud 2026.0.0** (Spring Framework 7.1, Hibernate 7.4, Jackson 3.1, Liquibase 5), springdoc 3.2.1, resilience4j 2.4.0.
-- Черновик миграции сделан рецептом **OpenRewrite** (`UpgradeSpringBoot_4_0` + `UpgradeSpringCloud_2025_1`, запуск без правки pom: `./mvnw org.openrewrite.maven:rewrite-maven-plugin:run -Drewrite.recipeArtifactCoordinates=... -Drewrite.activeRecipes=...`). Рецепт переименовал стартеры (`starter-webmvc`, `starter-liquibase`, `spring-cloud-starter-gateway-server-webflux`), но надобавлял мусора: BOM в каждом модуле, захардкоженные версии, удалённый `starter-aop` (в Boot 4 он стал `starter-aspectj`). Результат вычищен вручную, версии подняты до 4.2.
-- **OpenFeign → HTTP Service Clients**: интерфейсы с `@HttpExchange` + `@ImportHttpServices` (`HttpClientsConfig` в Cart/Order). Имя группы = serviceId в Eureka: Spring Cloud LoadBalancer сам подставляет `http://<group>` и балансирует.
-- `RedisConfig` в CartService удалён (он хардкодил хост и тянул Jackson 2 `GenericJackson2JsonRedisSerializer`). Теперь работает автоконфигурация из `spring.data.redis.*`, это закрывает пункт из 0.6.
-- Override `lombok.version` и версия enforcer убраны: Boot 4.2 управляет ими сам.
-
-**0.4 Современная Java и Spring.** ✅
-- Virtual threads включены для всех сервисов (`spring.threads.virtual.enabled=true` в общем `config/application.yml`). На Java 24+ `synchronized` больше не пинит carrier-поток (JEP 491).
-- DTO переведены на records: `BrandDTO`, `CategoryDTO`, `ProductDTO`, `OrderDTO`, `Cart` (в OrderService). MapStruct 1.6 маппит records через конструктор.
-- Ошибки отдаются как `ProblemDetail` (RFC 9457, `application/problem+json`): в каждом сервисе один `GlobalExceptionHandler extends ResponseEntityExceptionHandler`, ошибки валидации полей лежат в свойстве `errors`.
-- Свои исключения вместо `IllegalArgument/IllegalState`: not found → 404, нехватка товара → 409, пустая корзина → 422, сбой вызова другого сервиса → 502, остальное → 500 без утечки деталей.
-
-**0.5 Минимальные фиксы багов.** ✅ (полноценное решение придёт с сагой)
-- Резерв товара атомарный: `update Product set quantity = quantity - :q where id = :id and quantity >= :q` (`ProductRepository.decreaseStock`). Позиции блокируются в порядке id, чтобы не ловить deadlock. При нехватке возвращается 409, а уже списанные позиции откатываются вместе с транзакцией.
-- Fallback'и удалены, поэтому пустой заказ больше не сохраняется: при сбое клиент получает ошибку, и заказ не создаётся.
-- Resilience4j подключён через `resilience4j-spring-boot4` (версией управляет Spring Cloud BOM). Аннотации стоят на public-методах отдельных бинов `ProductGateway` / `CartGateway`. Retry повторяет запрос только при 5xx и сетевых ошибках. Circuit breaker не считает 4xx сбоями, а открытый breaker отдаёт 503. Резерв не ретраится, потому что он не идемпотентен.
-- Thread-pool bulkhead убран: с virtual threads он не нужен.
-- «Нет экземпляров в Eureka» (`IllegalStateException` от LoadBalancer) переводится в `ServiceUnavailableException` → 503, а не 500. После рестарта сервиса клиенты видят его примерно через минуту (кэши Eureka-клиента и LoadBalancer). Если понадобится быстрее, тюнить `eureka.client.registry-fetch-interval-seconds` и `spring.cloud.loadbalancer.cache.ttl`.
-- Таймауты HTTP-клиентов: `spring.http.serviceclient.<group>.connect-timeout` / `read-timeout`.
-- Из CartService и ProductService убран `spring-cloud-starter-circuitbreaker-resilience4j`. В ProductService он вообще не использовался, а в CartService неявно оборачивал клиентов.
-- Параметр `sort` проверяется по whitelist (`@Pattern`: id, name, price, quantity + asc/desc), `page` и `size` проверяются на границы. На ошибку возвращается 400 со списком `errors`.
-- `equals/hashCode` перенесены в `BaseEntity`: сравнение по id и классу, `Hibernate.getClassLazy` для прокси, константный hashCode. Раньше был NPE на новых entity, а hashCode менялся после persist.
-- В `ProductReservationRequest` добавлен `@NotNull` для productId и quantity.
-- **Generic CRUD в ProductService** (пакет `crud`):
-  - `AbstractCrudController<C, U, R, F>` и `BaseEntityService<C, U, R, F>` / `AbstractEntityService` (template method с хуками `before*` для связей по id);
-  - бизнес-валидация вынесена в отдельные `EntityValidator<C, U>`-бины (пакет `validator/`, покрыты unit-тестами), сервис вызывает их до маппинга;
-  - 404 — единое `EntityNotFoundException(тип, id)`; класс сущности передаётся в конструктор `AbstractEntityService`, в реализациях сервисов про not found ничего нет;
-  - `CrudMapper` + `CrudMapperConfig`: MapStruct никогда не копирует id и timestamps из запроса, непокрытые поля валят сборку;
-  - `BaseEntityRepository`.
-
-  DTO разделены на `XxxRequest` / `XxxResponse` / `XxxFilter`, фильтр уходит в `Specification`. Нарушение уникальности даёт 409 (вместо Spring Validator'ов в контроллерах). `DataIntegrityViolationException` тоже даёт 409 (удаление используемого бренда). Сортировка проверяется по whitelist ресурса, пагинация через Spring Data `Pageable` (max size 100).
-
-  Изменения API:
-  - у товара `brandId`/`categoryId` вместо вложенных объектов;
-  - `GET /categories` отдаёт постраничный плоский список, дерево на `/categories/tree`;
-  - create → 201, delete → 204;
-  - загрузка изображения — multipart-поле `file`.
-
-**0.6 Конфигурация.** ✅
-- ✅ (сделано в 0.2) Конфиги в монорепо: `ConfigServer/src/main/resources/config/`, native-профиль. Хосты задаются плейсхолдерами с docker-дефолтами (`${DB_HOST:postgres}` и т.д.).
-- ✅ (сделано в 0.3) `RedisConfig` удалён, работает `spring.data.redis.*`.
-- ✅ Секреты в `.env` (git-ignored, шаблон `.env.example`). Compose подставляет их через `${VAR:?...}` (без `.env` падает с понятной ошибкой) и передаёт сервисам как `DB_USER`/`DB_PASSWORD`, `REDIS_PASSWORD`, `MINIO_*`. В конфигах Config Server у секретов нет дефолтов: плейсхолдеры резолвит клиент из своего окружения.
-- ✅ Redis с паролем: в образе нет env-переменной для пароля, включаем `redis-server --requirepass`; healthcheck авторизуется через `REDISCLI_AUTH`.
-- Внешний репо `nanomarket-config-repo` соответствует ветке `origin/dev` (Kafka, saga-service), а не master. Перед Этапом 2 разобрать, что из `dev` переиспользовать.
-- ✅ Gateway-маршруты описаны явно (`gateway-server.yml`), discovery locator выключен. Публичный API: `/api/v1/{products,brands,categories,carts,orders}/**` → `lb://<service>`. Внутренний `/api/v1/stocks/**` наружу не публикуется (Cart/Order ходят в product-service напрямую через Eureka). OpenAPI каждого сервиса: `/v3/api-docs/<service-id>`. Старые пути `/<service-id>/api/...` больше не работают.
-
-**0.7 Database per service.** ✅ Отдельные `product_db` и `order_db`, у каждой свой владелец (`product_service` / `order_service`). Liquibase остаётся в каждом сервисе.
-- Init-скрипт `docker/postgres/initdb/01-create-service-databases.sh` (монтируется в `/docker-entrypoint-initdb.d`) создаёт роль и базу на сервис и отбирает `CONNECT` у `PUBLIC`: сервис не может подключиться к чужой базе. Значения передаются через psql-переменные (`:"ident"`, `:'literal'`), без склейки SQL в shell.
-- Суперпользователь Postgres нужен только init-скрипту, сервисы ходят под своими ролями. Учётки лежат в `.env` (`PRODUCT_DB_*`, `ORDER_DB_*`).
-- Данные переехали в именованный volume `postgres_data`: init-скрипты выполняются только на пустом каталоге данных, а старый `./nanomarket_db_data` (общая `nanomarket_db` под root) больше не используется.
-- Healthcheck `pg_isready -h localhost`: во время init временный сервер слушает только unix-сокет, поэтому сервисы не стартуют, пока базы не созданы.
-
-**0.8 Контейнеры.** ✅
-- Один multi-stage `Dockerfile` в корне на все модули (`--build-arg MODULE=ProductService`), отдельные Dockerfile в модулях удалены:
-  - jar собирается внутри Docker (`eclipse-temurin:25-jdk`, кэш `~/.m2` через `RUN --mount=type=cache`), поэтому `./mvnw package` перед `docker compose up --build` больше не нужен;
-  - стадия сборки не зависит от `MODULE`, и BuildKit собирает reactor один раз на все шесть образов;
-  - jar раскладывается на слои (`java -Djarmode=tools ... extract --layers`): зависимости (~97 MB) кэшируются отдельно от кода приложения (~90 KB);
-  - runtime на `eclipse-temurin:25-jre`, пользователь `spring` (non-root), `curl` только для healthcheck.
-  - Выбран Dockerfile, а не buildpacks: всё видно в одном файле, не нужен тяжёлый Paketo builder.
-- AOT cache JDK 25 отложен: training run (`-XX:AOTCacheOutput` + `spring.context.exit=onRefresh`) поднимает контекст, а сервисам для этого нужны Config Server и БД. Раскладка `application.jar` + `lib/` уже подходит для него, вернёмся на Этапе 8.
-- Compose:
-  - профили `infra` (Postgres, Redis, MinIO) и `apps` (Spring-сервисы), `observability` появится на Этапе 1. `COMPOSE_PROFILES=infra,apps` в `.env`, поэтому обычный `docker compose up` поднимает всё;
-  - healthchecks Spring-сервисов на `/actuator/health/readiness` (`management.endpoint.health.probes.enabled`), `depends_on: service_healthy`, общие настройки через YAML-якоря (`x-spring-service`, `x-readiness`). `docker compose up --wait` дожидается готовности всего стека;
-  - MinIO: официальные образы `minio/minio` больше не публикуются, перешли на `cgr.dev/chainguard/minio` (тот же сервер, собранный из исходников). Починены каталог данных (`server /data` вместо пути вне volume) и healthcheck (`mc ready`); загрузка картинок товара работает;
-  - Redis и MinIO хранят данные в именованных volumes вместо bind-каталогов `./redis_data` / `./minio_data`;
-  - убраны `container_name` (имена даёт Compose: `nanomarket-postgres-1`), `tty`/`stdin_open` у Postgres.
-- На потом: ссылка на картинку `http://minio:9000/...` — внутренний адрес, а бакет закрыт. Нужны presigned URL или публичный доступ на чтение через Gateway.
-
-**0.9 Тесты.** ✅ `./mvnw verify`: unit-тесты (`*Test`, surefire) и интеграционные (`*IT`, failsafe) на Testcontainers/WireMock, всего 58 тестов, около 1,5 минуты.
-- Интеграционные тесты идут без Config Server и Eureka. Тестовый `src/test/resources/application.yml` заменяет основной (test-classes стоят в classpath первыми) и импортирует конфиги из исходников Config Server: pom копирует `ConfigServer/src/main/resources/config` в test classpath. Так тесты работают на тех же настройках, что и прод (Resilience4j, таймауты, пагинация). Вариант `spring.cloud.config.enabled=false` не работает: импорт `configserver:` из основного файла всё равно разбирается и падает.
-- Testcontainers 2 + `@ServiceConnection`: Postgres (`postgres:17`, схему создаёт Liquibase, как в проде) и Redis. Контейнер — бин `@TestConfiguration`, живёт вместе с кэшированным Spring-контекстом.
-- WireMock (`wiremock-standalone` 3.x) подменяет соседние сервисы. Вызовы идут через настоящий стек: HTTP Service Client → LoadBalancer (simple discovery client вместо Eureka) → Resilience4j. Перед каждым тестом circuit breakers сбрасываются.
-- API-тесты через `MockMvcTester` (AssertJ, Spring Framework 7).
-- ProductService:
-  - `StockReservationIT`: 50 параллельных покупателей на 10 единиц → ровно 10 резервов, остаток 0 (без overselling); откат всего заказа, если не хватило одного товара; встречные заказы (a, b) и (b, a) без дедлока. Проверено: без сортировки по id Postgres отвечает `deadlock detected`;
-  - `ProductApiIT`: 201/404/409/400, ProblemDetail, ограничение `size` до 100, 409 при удалении используемого бренда;
-  - `ProductServiceImplTest`: порядок блокировок, not found или out of stock.
-- OrderService, `CheckoutIT` (сценарий оформления заказа): заказ сохранён, резерв отправлен, корзина очищена; пустая корзина → 422; нехватка остатка → 409; резерв отклонён (409 от product-service) → заказа нет, корзина цела; 5xx на availability → 3 попытки и 502; резерв не ретраится.
-- CartService, `CartApiIT` и `CartServiceImplTest`.
-- Покрытие: JaCoCo пишет unit и IT в один `target/jacoco.exec`, отчёт `target/site/jacoco/index.html` (инструкции: product ≈59%, cart ≈81%, order ≈65%). Mockito подключается как `-javaagent` (на JDK 21+ динамическая загрузка агента выдаёт предупреждение, в будущих JDK будет запрещена).
-- Найдено тестами и исправлено:
-  - лишний слой ретраев: RestClient по умолчанию брал Apache HttpClient 5 (приходит с eureka-client), а он сам повторяет GET на 503 через 1 с. Вместе с `@Retry` получалось 6 запросов вместо 3. Cart и Order переведены на JDK HttpClient (`spring.http.clients.imperative.factory: jdk`);
-  - в корзине `quantity` было `@Positive`, хотя 0 должен удалять товар (сервис это умеет, а API не пускал), а при `null` вылетал NPE и 500. Теперь `@NotNull @PositiveOrZero`.
-- На потом: после рестарта сервис становится ready раньше, чем клиент Eureka подтянет реестр, и первые ~30 с вызовы соседей дают 503. На Этапе 8 Eureka уходит, но для compose можно уменьшить `registry-fetch-interval-seconds`.
-
-**0.10 CI.** ✅ GitHub Actions (`.github/workflows/ci.yml`), бейдж в README.
-- Job `build` на каждый PR и push в master: Temurin 25 с кэшем `~/.m2`, `./mvnw -B verify` (unit-тесты и Testcontainers на Docker раннера). Отчёты тестов (особенно полезны при падении) и JaCoCo прикладываются к запуску как артефакты, таблица покрытия выводится в summary запуска. `concurrency` отменяет устаревший прогон при новом push.
-- Job `images` только после push в master и только если `build` зелёный. Матрица из 6 модулей, тот же корневой `Dockerfile`, `docker/build-push-action` с кэшем слоёв `type=gha`. Публикация в GHCR `ghcr.io/<owner>/nanomarket-<service>` с тегами `latest` и `sha-<commit>`, авторизация встроенным `GITHUB_TOKEN` (`packages: write` только у этого job). OCI-label `org.opencontainers.image.source` привязывает пакет к репозиторию.
-- Dependabot (`.github/dependabot.yml`): раз в неделю PR с обновлениями Maven, базовых образов в `Dockerfile` и `docker-compose.yml`, GitHub Actions. Minor и patch группируются в один PR на экосистему, major приходят по одному. Выбран Dependabot, а не Renovate: встроен в GitHub, ничего не нужно ставить.
-- Workflow проверен `actionlint`; первый настоящий прогон будет на PR.
-- Вручную в GitHub: Settings → Branches, правило для `master` с обязательной проверкой «Build and test». Образы в GHCR по умолчанию приватные; для Этапа 8 сделать их публичными или дать кластеру токен на чтение.
-
-**0.11 Документация.** README, диаграмма архитектуры (mermaid/C4), каталог `docs/adr/` для архитектурных решений (ADR).
-
-**Готово, когда:** весь проект на Java 25 / Boot 4 собирается `./mvnw verify` с зелёными Testcontainers-тестами, `docker compose --profile infra --profile apps up` поднимает рабочий магазин, а e2e-скрипт проходит путь «товар → корзина → заказ».
+**Отложено на потом:**
+- Ссылки на картинки `http://minio:9000/...` внутренние, бакет закрыт: нужны presigned URL или чтение через Gateway.
+- Ветка `origin/dev` (Kafka, saga-service) и внешний `nanomarket-config-repo`: перед Этапом 2 решить, что переиспользовать.
+- AOT cache JDK 25: training run требует Config Server и БД, вернуться на Этапе 8.
+- Точки входа следующих этапов: `OrderServiceImpl.updateOrderStatus` (TODO на отправку событий, Этап 2), `LIKE`-поиск в `ProductSpecification` (Этап 4).
+- Вручную в GitHub: защита ветки `master` с обязательной проверкой «Build and test». Образы в GHCR приватные: для Этапа 8 сделать публичными или дать кластеру токен.
 
 ---
 
@@ -387,21 +276,19 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 
 ## Ключевые файлы, которые затронем
 
-- `pom.xml` (root) и `*/pom.xml`: сборка и версии.
-- `*/Dockerfile`, `docker-compose.yml`, новые `.env.example` и `config-repo/`.
+- `docker-compose.yml` (новые профили и сервисы), `ConfigServer/src/main/resources/config/` (конфиги новых сервисов).
 - `OrderService/src/main/java/my/project/orderservice/service/impl/ProductReservationServiceImpl.java`, `OrderServiceImpl.java`, `controller/OrderController.java`: сага.
-- `OrderService/.../service/*FeignClient.java`, `CartService/.../service/ProductFeignClient.java`: переход на HTTP Service Clients.
-- `ProductService/.../service/impl/ProductServiceImpl.java` (резерв), `controller/ProductController.java` (sort), `repository/specifications/ProductSpecification.java` (поиск).
+- `ProductService/.../service/impl/ProductServiceImpl.java` (резерв → событийный), `repository/specifications/ProductSpecification.java` (поиск).
 - `CartService/.../service/impl/CartServiceImpl.java`, `entity/Cart.java`: очистка по событию, UUID пользователя.
 - `*/src/main/resources/db/changelog/db.changelog-master.yaml`: outbox, `processed_events`, `@Version`, UUID.
 - `SearchService/`: embeddings и гибридный поиск. `AssistantService/` (+ `src/main/resources/knowledge/`), `ConfigServer/src/main/resources/config/assistant-service.yml`: AI-ассистент.
-- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `ActivityService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`, `docs/adr/`.
+- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `ActivityService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`. Документация: `docs/adr/`, `docs/architecture.md`.
 
 ## Проверка (сквозная, после каждого этапа)
 
 1. `./mvnw verify`: unit-тесты и Testcontainers-интеграционные тесты зелёные.
 2. `docker compose --profile infra --profile apps --profile observability up -d`, все контейнеры healthy.
-3. E2E-сценарий (Connekt-скрипт или k6):
+3. E2E-сценарий (`scripts/e2e.sh` расширяется по мере этапов, нагрузка через k6):
    - логин в Keycloak;
    - ADMIN создаёт товар, товар находится через search;
    - CUSTOMER спрашивает ассистента, тот находит товар по описанию и добавляет его в корзину;
@@ -412,7 +299,7 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 
 ## Как это подать в резюме
 
-На каждый этап пишется ADR и раздел в README с диаграммой. В резюме формулируем решённые задачи, а не перечень технологий. Например:
+На каждое решение пишется ADR, схема в `docs/architecture.md` обновляется, README остаётся кратким. В резюме формулируем решённые задачи, а не перечень технологий. Например:
 - «устранил overselling и dual-write через сагу + transactional outbox (Debezium)»;
 - «полнотекстовый поиск с морфологией и фасетами на Elasticsearch, CQRS read model из Kafka»;
 - «аналитика на ClickHouse с ингестом из Kafka»;
@@ -421,4 +308,4 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 - «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), память диалога в Cassandra, RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
 - «деплой в Kubernetes через Helm и операторы».
 
-**Порядок работы:** начинаем с Этапа 0, шаг 0.1. Каждый шаг идёт отдельной веткой и PR, коммиты делаю только по твоей команде.
+**Порядок работы:** Этап 0 закрыт, дальше Этап 1. Шаги идут ветками и PR (связанные шаги можно объединять в один PR), коммиты только по команде.

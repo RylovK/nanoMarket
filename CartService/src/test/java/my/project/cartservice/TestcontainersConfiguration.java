@@ -15,6 +15,6 @@ public class TestcontainersConfiguration {
     @Bean
     @ServiceConnection
     RedisContainer redis() {
-        return new RedisContainer("redis:7.4.1");
+        return new RedisContainer(ComposeImages.image("redis"));
     }
 }
