@@ -3,7 +3,7 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/nanomarket_db
+    url: jdbc:postgresql://${DB_HOST:postgres}:${DB_PORT:5432}/order_db
     # credentials have no defaults: they come from .env via docker compose (or from the IDE run configuration)
     username: ${DB_USER}
     password: ${DB_PASSWORD}
@@ -15,6 +15,11 @@ spring:
         show_sql: true
 
   http:
+    clients:
+      imperative:
+        # JDK HttpClient instead of Apache HttpClient 5 (it comes with eureka-client and would be picked by default):
+        # Apache retries a GET answered with 503 once more after 1 s, on top of the Resilience4j retries.
+        factory: jdk
     serviceclient:
       # HTTP Service Client groups (see HttpClientsConfig). Without a read timeout a hung service blocks the caller forever.
       product-service:

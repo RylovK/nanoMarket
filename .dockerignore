@@ -1,0 +1,16 @@
+# Build context of the root Dockerfile: only the sources and the Maven wrapper are needed
+**/target/
+.git/
+.idea/
+.vscode/
+.claude/
+*.iml
+amplicode.xml
+# local secrets must never get into an image
+.env
+# local data directories of older compose versions
+minio_data/
+redis_data/
+nanomarket_db_data/
+docker/
+plan/

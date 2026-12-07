@@ -21,3 +21,10 @@ management:
     web:
       exposure:
         include: health,info
+  endpoint:
+    health:
+      # /actuator/health/liveness and /readiness (Boot enables them by itself only on Kubernetes).
+      # The compose healthchecks use readiness: the application has started and accepts traffic.
+      probes:
+        enabled: true
+

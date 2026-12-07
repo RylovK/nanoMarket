@@ -1,5 +1,7 @@
 # Nanomarket
 
+[![CI](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml/badge.svg)](https://github.com/RylovK/nanoMarket/actions/workflows/ci.yml)
+
 **Nanomarket** is my own educational project for an online store built using a microservices architecture.
 
 ## Project Overview
@@ -27,31 +29,47 @@ The project utilizes the following technologies and tools:
 
 ### Prerequisites
 
-To run the project, you need:
-- **Docker** installed on your system.
-- Java 25 (JDK 25+)
+To run the project, you need **Docker** with Compose v2. The images are built inside Docker
+(multi-stage `Dockerfile` at the root), so no local JDK is required. Java 25 is needed only to build or run
+the services outside Docker.
 
 1. Clone the repository:
-   ```bash
-   git clone https://github.com/RylovK/nanoMarket.git
-   cd nanomarket
-   
-2. Build the project:
     ```bash
-    ./mvnw clean package
+    git clone https://github.com/RylovK/nanoMarket.git
+    cd nanoMarket
+    ```
 
-3. Create the local secrets file and set your values (it is git-ignored):
+2. Create the local secrets file and set your values (it is git-ignored):
     ```bash
     cp .env.example .env
-
-4. Start the services using Docker Compose:
-    ```bash
-    docker compose up --build
     ```
+
+3. Build the images and start the shop; `--wait` returns when every container is healthy:
+    ```bash
+    docker compose up --build -d --wait
+    ```
+
+Compose profiles (`COMPOSE_PROFILES` in `.env`, `infra,apps` by default):
+- `infra`: Postgres, Redis, MinIO. To run the services from the IDE: `docker compose --profile infra up -d`;
+- `apps`: Config Server, Eureka, the services and the gateway. It needs `infra`;
+- `observability`: will appear in Stage 1.
 
 The API is available through the gateway at `http://localhost:8072/api/v1/...`
 (`products`, `brands`, `categories`, `carts`, `orders`); OpenAPI docs of a service are at
 `http://localhost:8072/v3/api-docs/<service-id>`.
+
+## Tests
+
+```bash
+./mvnw verify
+```
+Runs unit tests (`*Test`) and integration tests (`*IT`). The integration tests start Postgres and Redis
+in Docker via Testcontainers (Docker must be running) and stub the neighbouring services with WireMock.
+Coverage report: `<module>/target/site/jacoco/index.html`.
+
+CI (GitHub Actions, `.github/workflows/ci.yml`) runs the same `./mvnw verify` on every pull request and push
+to master. After a push to master it publishes the images to GHCR: `ghcr.io/rylovk/nanomarket-<service>`
+with the tags `latest` and `sha-<commit>`. Dependabot opens weekly pull requests with dependency updates.
 
 ## Current State
 
