@@ -97,7 +97,7 @@ services:
     networks: [ backend ]
 
   redis:
-    image: redis:8.12.0
+    image: redis:8.12.2
     profiles: [ infra ]
     environment:
       # read by redis-cli in the healthcheck
