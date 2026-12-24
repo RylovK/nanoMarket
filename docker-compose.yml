@@ -97,7 +97,7 @@ services:
     networks: [ backend ]
 
   redis:
-    image: redis:8.12.0
+    image: redis:8.12.1
     profiles: [ infra ]
     environment:
       # read by redis-cli in the healthcheck
@@ -121,7 +121,7 @@ services:
     # OpenTelemetry Collector + Prometheus (metrics), Tempo (traces), Loki (logs) and Grafana in one image.
     # The services push OTLP to the collector (management.opentelemetry.otlp.endpoint in the Config Server config);
     # the Grafana datasources come preconfigured, with links trace <-> logs and metric exemplar -> trace.
-    image: grafana/otel-lgtm:0.42.0
+    image: grafana/otel-lgtm:0.44.0
     profiles: [ observability ]
     ports:
       - "3000:3000" # Grafana (anonymous admin)
