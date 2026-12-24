@@ -3,9 +3,11 @@
 # Needs only bash and curl. Start the shop first: docker compose up --build -d --wait
 #   ./scripts/e2e.sh                         # against http://localhost:8072
 #   BASE_URL=http://host:8072 ./scripts/e2e.sh
+#   GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # also check the order's trace and logs (profile observability)
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8072}"
+GRAFANA_URL="${GRAFANA_URL:-}"
 API="$BASE_URL/api/v1"
 RUN_ID="$(date +%s)"          # unique names: brands and products must be unique, the script can run many times
 CUSTOMER_ID="$RUN_ID"         # the cart id is the customer id
@@ -93,7 +95,13 @@ post_json /carts/update "{\"cartId\":$CUSTOMER_ID,\"productId\":$PRODUCT_ID,\"qu
 expect_status 409 "adding more than in stock is rejected"
 
 # --- order
-post_json /orders "{\"customerId\":$CUSTOMER_ID}"
+# The order request starts the trace itself (W3C traceparent, sampled): its id is known without reading it from
+# the response, and the gateway continues it like a trace coming from a browser or another service.
+TRACE_ID="$(od -An -N16 -tx1 /dev/urandom | tr -d ' 
+')"
+SPAN_ID="$(od -An -N8 -tx1 /dev/urandom | tr -d ' 
+')"
+request POST /orders -H 'Content-Type: application/json' -H "traceparent: 00-$TRACE_ID-$SPAN_ID-01"     -d "{\"customerId\":$CUSTOMER_ID}"
 expect_status 200 "place the order"
 [ "$(json_value status)" = CREATED ] || fail "order status is not CREATED"
 [ "$(json_value total)" = 200.00 ] || fail "order total is not 200.00"
@@ -113,5 +121,26 @@ expect_status 422 "an order from an empty cart is rejected"
 
 request GET "/orders/$ORDER_ID"
 expect_status 200 "read the order"
+
+# --- observability: the order is one trace across the services, and its logs are found by the trace id
+# Grafana proxies the queries to its datasources (Tempo, Loki); export is batched, so wait a few seconds.
+if [ -n "$GRAFANA_URL" ]; then
+    # grafana_until DESCRIPTION PATTERN PATH [curl args...]: waits until the response contains PATTERN
+    grafana_until() {
+        local description="$1" pattern="$2" path="$3"
+        shift 3
+        for _ in $(seq 1 20); do
+            BODY="$(curl -sS -G "$@" "$GRAFANA_URL/api/datasources/proxy/uid/$path" || true)"
+            grep -q "$pattern" <<<"$BODY" && { echo "ok   $description"; return 0; }
+            sleep 2
+        done
+        STATUS="Grafana"
+        fail "$description"
+    }
+    for service in gateway-server order-service cart-service product-service; do
+        grafana_until "trace $TRACE_ID has spans of $service" "\"stringValue\":\"$service\""             "tempo/api/v2/traces/$TRACE_ID"
+    done
+    grafana_until "logs of the order are found in Loki by the trace id" "Order $ORDER_ID created"         "loki/loki/api/v1/query_range" --data-urlencode "query={service_name=\"order-service\"} | trace_id=\"$TRACE_ID\""         --data-urlencode "since=15m"
+fi
 
 echo "PASSED: order $ORDER_ID"

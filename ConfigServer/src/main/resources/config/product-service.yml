@@ -10,9 +10,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    properties:
-      hibernate:
-        show_sql: true
+    # No show_sql: it prints to stdout past the logger, which breaks the JSON logs. The SQL is seen in the trace
+    # (datasource-micrometer spans); to log it, set logging.level.org.hibernate.SQL=debug.
   # Liquibase uses the Boot default: classpath:/db/changelog/db.changelog-master.yaml
   data:
     web:

@@ -19,6 +19,7 @@
     <description>Educational online store built on microservices</description>
 
     <modules>
+        <module>Observability</module>
         <module>ConfigServer</module>
         <module>EurekaServer</module>
         <module>ProductService</module>
@@ -40,6 +41,9 @@
         <springdoc.version>3.2.1</springdoc.version>
         <minio.version>9.0.4</minio.version>
         <wiremock.version>3.13.2</wiremock.version>
+        <!-- OpenTelemetry Logback appender; its release must match the OpenTelemetry SDK managed by Spring Boot -->
+        <opentelemetry-instrumentation.version>2.34.0-alpha</opentelemetry-instrumentation.version>
+        <datasource-micrometer.version>2.3.1</datasource-micrometer.version>
 
         <!-- Test plugins -->
         <jacoco.version>0.8.16</jacoco.version>
@@ -49,6 +53,11 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>my.project</groupId>
+                <artifactId>observability</artifactId>
+                <version>${project.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>
@@ -72,6 +81,17 @@
                 <artifactId>minio</artifactId>
                 <version>${minio.version}</version>
             </dependency>
+            <dependency>
+                <groupId>io.opentelemetry.instrumentation</groupId>
+                <artifactId>opentelemetry-logback-appender-1.0</artifactId>
+                <version>${opentelemetry-instrumentation.version}</version>
+            </dependency>
+            <!-- JDBC observations: a span per connection and SQL query (Spring Boot does not instrument JDBC) -->
+            <dependency>
+                <groupId>net.ttddyy.observation</groupId>
+                <artifactId>datasource-micrometer-spring-boot</artifactId>
+                <version>${datasource-micrometer.version}</version>
+            </dependency>
             <!-- HTTP stub of other services in integration tests. The standalone jar shades Jetty and Jackson. -->
             <dependency>
                 <groupId>org.wiremock</groupId>
@@ -90,6 +110,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- @SpringBootTest does not export metrics and traces over OTLP (unless @AutoConfigureMetrics/@AutoConfigureTracing) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

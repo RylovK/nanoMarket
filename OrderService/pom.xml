@@ -14,6 +14,16 @@
     <description>Order processing</description>
 
     <dependencies>
+        <!-- traces, metrics and logs over OTLP (endpoints in the Config Server configuration) -->
+        <dependency>
+            <groupId>my.project</groupId>
+            <artifactId>observability</artifactId>
+        </dependency>
+        <!-- SQL queries as spans of the trace -->
+        <dependency>
+            <groupId>net.ttddyy.observation</groupId>
+            <artifactId>datasource-micrometer-spring-boot</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>

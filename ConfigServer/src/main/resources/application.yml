@@ -17,6 +17,24 @@ server:
   port: 8071
 
 management:
+  # the same OTLP export as the other services get from config/application.yml
+  opentelemetry:
+    otlp:
+      # One OTLP/HTTP endpoint for traces, metrics and logs: Boot appends v1/traces, v1/metrics and v1/logs.
+      # otel-lgtm (compose profile "observability") runs an OpenTelemetry Collector that forwards them to
+      # Tempo, Prometheus and Loki. Without it the services work as usual and only log export warnings.
+      endpoint: http://${OTEL_HOST:otel-lgtm}:4318
+  tracing:
+    sampling:
+      # every request is traced (0.1 by default): a learning stand with little traffic
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        # how often metrics are pushed (1m by default)
+        step: 15s
+        # timers in seconds (milliseconds by default), as Prometheus conventions expect: http_server_requests_seconds
+        base-time-unit: seconds
   endpoints:
     web:
       exposure:

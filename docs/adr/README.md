@@ -14,3 +14,4 @@ To add one, copy [template.md](template.md) to `NNNN-short-title.md` with the ne
 | [0005](0005-atomic-stock-reservation.md) | Stock reservation with a conditional UPDATE | Accepted |
 | [0006](0006-single-multi-stage-dockerfile.md) | One multi-stage Dockerfile for all modules | Accepted |
 | [0007](0007-integration-tests-with-testcontainers.md) | Integration tests on Testcontainers with production configuration | Accepted |
+| [0008](0008-opentelemetry-and-grafana-lgtm.md) | OpenTelemetry over OTLP into Grafana LGTM | Accepted |

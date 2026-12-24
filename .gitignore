@@ -16,6 +16,9 @@ redis_data
 *.iws
 *.iml
 *.ipr
+# Amplicode plugin: local IDE state (JPA persistence units, settings)
+amplicode.xml
+.idea/amplicode*.xml
 
 ### Eclipse ###
 .apt_generated

@@ -50,6 +50,32 @@ flowchart TB
 - **Data**: each service owns its storage, nobody reads another service's database
   (see [ADR 0002](adr/0002-database-per-service.md)).
 
+## Observability
+
+```mermaid
+flowchart LR
+    services["All Spring services<br/>(observability module)"] -->|"OTLP/HTTP :4318<br/>traces, metrics, logs"| collector
+
+    subgraph lgtm["otel-lgtm, compose profile observability"]
+        collector[OpenTelemetry Collector]
+        collector --> tempo[(Tempo<br/>traces)]
+        collector --> prometheus[(Prometheus<br/>metrics)]
+        collector --> loki[(Loki<br/>logs)]
+        tempo & prometheus & loki --> grafana["Grafana :3000"]
+    end
+```
+
+- **Traces:** Micrometer Observation with the OpenTelemetry bridge. The W3C `traceparent` header goes through the
+  gateway and the HTTP Service Clients, so a checkout is one trace with spans of the gateway, the services, SQL
+  queries (`datasource-micrometer`) and Redis commands. A trace starts only with an incoming request;
+  `/actuator/**` and `/eureka/**` are not observed.
+- **Logs:** JSON (ECS) in the container output, and the same records over OTLP into Loki with `trace_id` and
+  `span_id`. In Grafana a trace opens its logs and a log line opens its trace.
+- **Metrics:** Micrometer pushes over OTLP every 15 s: HTTP server and client, JVM, connection pools,
+  Resilience4j.
+
+See [ADR 0008](adr/0008-opentelemetry-and-grafana-lgtm.md).
+
 ## Checkout
 
 `POST /api/v1/orders {customerId}`. The cart id is the customer id.
