@@ -2,6 +2,7 @@
 # Hosts default to docker-compose service names; override via env vars to run a service from the IDE,
 # e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5433.
 # Secrets (DB_USER/DB_PASSWORD, REDIS_PASSWORD, MINIO_*) have no defaults: compose passes them from .env.
+# Observability: every service depends on the observability module, which brings the OpenTelemetry setup.
 spring:
   threads:
     virtual:
@@ -27,6 +28,23 @@ eureka:
       defaultZone: http://${EUREKA_HOST:eureka}:8070/eureka
 
 management:
+  opentelemetry:
+    otlp:
+      # One OTLP/HTTP endpoint for traces, metrics and logs: Boot appends v1/traces, v1/metrics and v1/logs.
+      # otel-lgtm (compose profile "observability") runs an OpenTelemetry Collector that forwards them to
+      # Tempo, Prometheus and Loki. Without it the services work as usual and only log export warnings.
+      endpoint: http://${OTEL_HOST:otel-lgtm}:4318
+  tracing:
+    sampling:
+      # every request is traced (0.1 by default): a learning stand with little traffic
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        # how often metrics are pushed (1m by default)
+        step: 15s
+        # timers in seconds (milliseconds by default), as Prometheus conventions expect: http_server_requests_seconds
+        base-time-unit: seconds
   endpoints:
     web:
       exposure:

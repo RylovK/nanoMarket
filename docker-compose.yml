@@ -1,4 +1,4 @@
-# Profiles: infra (databases and storage), apps (Spring services), observability (Stage 1).
+# Profiles: infra (databases and storage), apps (Spring services), observability (Grafana LGTM).
 # COMPOSE_PROFILES in .env selects them, so a plain `docker compose up --build` starts the whole shop.
 # Infrastructure only, e.g. to run the services from the IDE: docker compose --profile infra up -d
 
@@ -116,6 +116,30 @@ services:
     restart: unless-stopped
     networks: [ backend ]
 
+  # ---------------------------------------------------------------- observability
+  otel-lgtm:
+    # OpenTelemetry Collector + Prometheus (metrics), Tempo (traces), Loki (logs) and Grafana in one image.
+    # The services push OTLP to the collector (management.opentelemetry.otlp.endpoint in the Config Server config);
+    # the Grafana datasources come preconfigured, with links trace <-> logs and metric exemplar -> trace.
+    image: grafana/otel-lgtm:0.42.0
+    profiles: [ observability ]
+    ports:
+      - "3000:3000" # Grafana (anonymous admin)
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP: for a service started from the IDE, OTEL_HOST=localhost
+    volumes:
+      - lgtm_data:/data
+    healthcheck:
+      # the image's start script creates the file once every component answers its readiness check
+      test: [ "CMD-SHELL", "test -f /tmp/ready" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+    restart: unless-stopped
+    networks: [ backend ]
+
   # ---------------------------------------------------------------- apps
   config-server:
     <<: *spring-service
@@ -125,6 +149,8 @@ services:
       args: { MODULE: ConfigServer }
     environment:
       - SPRING_PROFILES_ACTIVE=native
+      # JSON logs (Elastic Common Schema) with trace.id and span.id; a run from the IDE keeps plain text
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
     healthcheck:
       <<: *readiness
       test: [ "CMD", "curl", "-fsS", "http://localhost:8071/actuator/health/readiness" ]
@@ -142,6 +168,7 @@ services:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
     healthcheck:
       <<: *readiness
       test: [ "CMD", "curl", "-fsS", "http://localhost:8070/actuator/health/readiness" ]
@@ -161,6 +188,7 @@ services:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       - DB_USER=${PRODUCT_DB_USER}
       - DB_PASSWORD=${PRODUCT_DB_PASSWORD}
       - MINIO_ROOT_USER=${MINIO_ROOT_USER}
@@ -182,6 +210,7 @@ services:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       - REDIS_PASSWORD=${REDIS_PASSWORD}
     healthcheck:
       <<: *readiness
@@ -200,6 +229,7 @@ services:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       - DB_USER=${ORDER_DB_USER}
       - DB_PASSWORD=${ORDER_DB_PASSWORD}
     healthcheck:
@@ -219,6 +249,7 @@ services:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       - SERVER_PORT=8072
     healthcheck:
       <<: *readiness
@@ -228,6 +259,7 @@ volumes:
   postgres_data:
   minio_data:
   redis_data:
+  lgtm_data:
 
 networks:
   backend:

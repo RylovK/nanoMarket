@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>my.project</groupId>
+        <artifactId>nano-market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <!--
+      A library, not a service: every Spring module depends on it to get traces, metrics and logs exported over OTLP.
+      It brings the dependencies and an auto-configuration (see ObservabilityAutoConfiguration); the endpoints are set
+      in the Config Server configuration (config/application.yml).
+    -->
+    <artifactId>observability</artifactId>
+    <name>Observability</name>
+    <description>Shared OpenTelemetry setup: traces, metrics and logs over OTLP</description>
+
+    <dependencies>
+        <!--
+          Micrometer Tracing with the OpenTelemetry bridge, the OpenTelemetry SDK, the OTLP exporter of traces and logs,
+          and the Micrometer OTLP registry for metrics (the last three come with runtime scope)
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+            <exclusions>
+                <!--
+                  The OTLP exporter sends over OkHttp 5 by default. MinIO brings OkHttp 4 with an older Okio, and the
+                  two clash at runtime (NoSuchMethodError in Okio). The JDK HttpClient sender below needs no OkHttp.
+                -->
+                <exclusion>
+                    <groupId>io.opentelemetry</groupId>
+                    <artifactId>opentelemetry-exporter-sender-okhttp</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-sender-jdk</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- for the actuator observation filters; every service brings its own web stack (MVC or WebFlux) -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Logback appender that turns log events into OpenTelemetry log records (not part of Spring Boot) -->
+        <dependency>
+            <groupId>io.opentelemetry.instrumentation</groupId>
+            <artifactId>opentelemetry-logback-appender-1.0</artifactId>
+        </dependency>
+
+        <!-- a reactive web application in the tests (the gateway is one) -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webflux</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

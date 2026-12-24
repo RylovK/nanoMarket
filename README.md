@@ -8,7 +8,8 @@ task of the shop, and the project grows stage by stage towards Kafka, observabil
 
 **Stack:** Java 25, Spring Boot 4.2, Spring Cloud 2026.0 (Config Server, Eureka, Gateway, LoadBalancer,
 HTTP Service Clients), Resilience4j, Spring Data JPA, Liquibase, MapStruct, PostgreSQL, Redis, MinIO,
-Docker Compose, Testcontainers, WireMock, JaCoCo, GitHub Actions.
+OpenTelemetry, Grafana LGTM (Tempo, Prometheus, Loki), Docker Compose, Testcontainers, WireMock, JaCoCo,
+GitHub Actions.
 
 ## Architecture
 
@@ -42,7 +43,10 @@ flowchart TB
 | Config Server | 8071 | Configuration of all services (`ConfigServer/src/main/resources/config`) |
 | Eureka Server | 8070 | Service registry |
 
-More: [architecture and the checkout flow](docs/architecture.md), [architecture decisions (ADR)](docs/adr/README.md).
+Every service sends traces, metrics and logs over OTLP to Grafana LGTM (`otel-lgtm`, Grafana on port 3000).
+
+More: [architecture, observability and the checkout flow](docs/architecture.md),
+[architecture decisions (ADR)](docs/adr/README.md).
 
 ## Getting started
 
@@ -55,12 +59,17 @@ cd nanoMarket
 cp .env.example .env              # local secrets, git-ignored: set your values
 docker compose up --build -d --wait
 ./scripts/e2e.sh                  # smoke test: product -> cart -> order
+GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # plus: the order is one trace, its logs are in Loki
 ```
 
 - API through the gateway: `http://localhost:8072/api/v1/{products,brands,categories,carts,orders}`.
 - OpenAPI of a service: `http://localhost:8072/v3/api-docs/<service-id>`, e.g. `product-service`.
+- Grafana: `http://localhost:3000` (no login). Explore: Tempo for traces, Loki for logs
+  (`{service_name="order-service"}`), Prometheus for metrics; a trace links to its logs and back.
 - Eureka dashboard: `http://localhost:8070`, MinIO console: `http://localhost:9001`.
-- Infrastructure only, to run the services from the IDE: `docker compose --profile infra up -d`.
+- Compose profiles (`COMPOSE_PROFILES` in `.env`): `infra` (Postgres, Redis, MinIO), `apps` (the Spring services),
+  `observability` (Grafana LGTM). Infrastructure only, to run the services from the IDE:
+  `docker compose --profile infra up -d` (add `--profile observability` and `OTEL_HOST=localhost` for telemetry).
 - The databases start empty; after a Postgres major upgrade recreate them with `docker compose down -v`.
 
 Tests (Docker must be running):
@@ -84,6 +93,11 @@ Stage 0: modernization of the original Java 17 / Spring Boot 3.4 project.
 - integration tests on real infrastructure (Testcontainers), an end-to-end test of the running shop, CI with image
   publishing, automatic dependency updates;
 - documentation: architecture diagrams and decision records.
+
+Stage 1 (in progress): observability.
+
+- one trace per request across the gateway, the services, SQL and Redis, with the logs of that request next to it
+  (OpenTelemetry, Grafana LGTM); JSON logs; checked by the end-to-end test in CI.
 
 ## Roadmap
 

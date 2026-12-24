@@ -2,6 +2,10 @@ server:
   port: 8072
 
 spring:
+  reactor:
+    # Reactor operators run on different threads: this restores the trace context (and the MDC with traceId)
+    # around them, so the gateway logs are correlated with the trace
+    context-propagation: auto
   cloud:
     gateway:
       server:

@@ -1,7 +1,8 @@
 # Continuous integration:
 #   - every pull request and push to master: build + unit and integration tests (Testcontainers needs the
 #     runner's Docker), test and coverage reports as artifacts, coverage table in the run summary;
-#   - in parallel: the whole shop starts with docker compose and scripts/e2e.sh runs through the gateway;
+#   - in parallel: the whole shop starts with docker compose and scripts/e2e.sh runs through the gateway,
+#     including the order's trace in Tempo and its logs in Loki (Grafana LGTM, profile observability);
 #   - push to master only, after both have passed: a Docker image of every module is published to GHCR.
 name: CI
 
@@ -83,7 +84,9 @@ jobs:
     # Throwaway credentials for the containers of this run, in place of .env. Compose reads them from the
     # environment; they are not secrets: nothing outside the runner can reach these containers.
     env:
-      COMPOSE_PROFILES: infra,apps
+      COMPOSE_PROFILES: infra,apps,observability
+      # e2e.sh also checks that the order is one trace across the services and its logs are found by the trace id
+      GRAFANA_URL: http://localhost:3000
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ci-postgres-password
       PRODUCT_DB_USER: product_service

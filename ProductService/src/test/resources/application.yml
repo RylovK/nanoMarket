@@ -24,3 +24,10 @@ eureka:
 # take precedence over this one, so minio.* could not be overridden here directly).
 MINIO_ROOT_USER: test
 MINIO_ROOT_PASSWORD: test-password
+
+management:
+  logging:
+    export:
+      otlp:
+        # metrics and traces are not exported in tests (spring-boot-starter-opentelemetry-test), logs are switched off here
+        enabled: false

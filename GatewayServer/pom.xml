@@ -15,6 +15,11 @@
 
     <!-- Reactive stack only: spring-boot-starter-web (MVC) must NOT be on this classpath -->
     <dependencies>
+        <!-- traces, metrics and logs over OTLP (endpoints in the Config Server configuration) -->
+        <dependency>
+            <groupId>my.project</groupId>
+            <artifactId>observability</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-config</artifactId>
