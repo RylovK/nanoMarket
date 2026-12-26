@@ -8,7 +8,7 @@ task of the shop, and the project grows stage by stage towards Kafka, observabil
 
 **Stack:** Java 25, Spring Boot 4.2, Spring Cloud 2026.0 (Config Server, Eureka, Gateway, LoadBalancer,
 HTTP Service Clients), Resilience4j, Spring Data JPA, Liquibase, MapStruct, PostgreSQL, Redis, MinIO,
-OpenTelemetry, Grafana LGTM (Tempo, Prometheus, Loki), Docker Compose, Testcontainers, WireMock, JaCoCo,
+OpenTelemetry, Grafana LGTM (Tempo, Prometheus, Loki), k6, Docker Compose, Testcontainers, WireMock, JaCoCo,
 GitHub Actions.
 
 ## Architecture
@@ -59,16 +59,20 @@ cd nanoMarket
 cp .env.example .env              # local secrets, git-ignored: set your values
 docker compose up --build -d --wait
 ./scripts/e2e.sh                  # smoke test: product -> cart -> order
-GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # plus: the order is one trace, its logs are in Loki
+GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # plus: traces, logs, metrics, dashboard, alerts
+docker compose run --rm k6        # load test: checkouts and flash sales, watch them in Grafana
 ```
 
 - API through the gateway: `http://localhost:8072/api/v1/{products,brands,categories,carts,orders}`.
 - OpenAPI of a service: `http://localhost:8072/v3/api-docs/<service-id>`, e.g. `product-service`.
-- Grafana: `http://localhost:3000` (no login). Explore: Tempo for traces, Loki for logs
+- Grafana: `http://localhost:3000` (no login). Dashboards → nanoMarket → `nanoMarket Overview & Checkout`: a diamond on
+  a latency graph (an exemplar) opens its trace. Explore: Tempo for traces, Loki for logs
   (`{service_name="order-service"}`), Prometheus for metrics; a trace links to its logs and back.
+- Load test: 20 virtual users for 45 seconds by default, e.g. `docker compose run --rm -e VUS=50 -e DURATION=2m k6`
+  for more. The flash sales make users race for the last items, so the alert about failed stock reservations fires.
 - Eureka dashboard: `http://localhost:8070`, MinIO console: `http://localhost:9001`.
 - Compose profiles (`COMPOSE_PROFILES` in `.env`): `infra` (Postgres, Redis, MinIO), `apps` (the Spring services),
-  `observability` (Grafana LGTM). Infrastructure only, to run the services from the IDE:
+  `observability` (Grafana LGTM); `loadtest` (k6) is only run by hand. Infrastructure only, to run the services from the IDE:
   `docker compose --profile infra up -d` (add `--profile observability` and `OTEL_HOST=localhost` for telemetry).
 - The databases start empty; after a Postgres major upgrade recreate them with `docker compose down -v`.
 
@@ -94,10 +98,13 @@ Stage 0: modernization of the original Java 17 / Spring Boot 3.4 project.
   publishing, automatic dependency updates;
 - documentation: architecture diagrams and decision records.
 
-Stage 1 (in progress): observability.
+Stage 1: observability.
 
 - one trace per request across the gateway, the services, SQL and Redis, with the logs of that request next to it
-  (OpenTelemetry, Grafana LGTM); JSON logs; checked by the end-to-end test in CI.
+  (OpenTelemetry, Grafana LGTM); JSON logs;
+- business metrics of the checkout and latency histograms with exemplars that lead from a graph to the trace;
+- a Grafana dashboard and alert rules provisioned from git, a k6 load test with flash sales;
+- all of it except the load test is checked by the end-to-end test in CI.
 
 ## Roadmap
 

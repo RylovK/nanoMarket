@@ -71,8 +71,12 @@ flowchart LR
   `/actuator/**` and `/eureka/**` are not observed.
 - **Logs:** JSON (ECS) in the container output, and the same records over OTLP into Loki with `trace_id` and
   `span_id`. In Grafana a trace opens its logs and a log line opens its trace.
-- **Metrics:** Micrometer pushes over OTLP every 15 s: HTTP server and client, JVM, connection pools,
-  Resilience4j.
+- **Metrics:** Micrometer pushes over OTLP every 15 s: HTTP server and client, JVM, connection pools, SQL queries,
+  Resilience4j, and the business metrics `orders_created_total`, `order_checkout_duration_seconds` (by `outcome`) and
+  `stock_reservation_failed_total` (by `reason`). Latency histograms carry exemplars: a point on a graph opens its
+  trace in Tempo.
+- **Dashboard and alerts:** `nanoMarket Overview & Checkout` and four alert rules are provisioned from
+  `docker/grafana/`. `docker compose run --rm k6` generates the load to watch them.
 
 See [ADR 0008](adr/0008-opentelemetry-and-grafana-lgtm.md).
 

@@ -28,9 +28,22 @@ the logs of every service it touched and the metrics of the services.
   incoming request or message: background work (Eureka registry fetches and heartbeats, connection pool and Redis
   calls outside a request) produces no traces. Infrastructure requests (`/actuator/**`, `/eureka/**`) are not
   observed at all.
+- **Histograms and exemplars:** the timers of HTTP requests, the checkout and SQL queries export histogram buckets
+  (`percentiles-histogram`), so Prometheus computes p50/p95/p99 across instances. The buckets carry OTLP exemplars:
+  a `trace_id` that leads from a point on a latency graph to the trace in Tempo.
+- **Business metrics** are recorded by the service that owns the fact: `orders_created_total` and
+  `order_checkout_duration_seconds` (by `outcome`) in the order service, `stock_reservation_failed_total` (by
+  `reason`) in the product service. They are registered at startup, so 0 is exported before the first event and
+  `increase()` does not miss it.
+- **Dashboard and alerts from git:** `docker/grafana/` holds the dashboard `nanoMarket Overview & Checkout` and four
+  Grafana Unified Alerting rules (5xx ratio, checkout p95, open circuit breaker, spike of failed reservations),
+  mounted read-only next to the dashboards built into the image.
+- **Load:** `scripts/k6-checkout.js` (compose profile `loadtest`) buys through the gateway and runs flash sales, where
+  users race for the last items, so that the graphs and alerts can be seen at work.
 - **Check:** `scripts/e2e.sh` with `GRAFANA_URL` starts the order's trace itself (`traceparent` header) and checks
-  that Tempo has its spans from the gateway, order, cart and product services and that Loki has the order's log line
-  with that trace id. CI runs it on every pull request.
+  that Tempo has its spans from the gateway, order, cart and product services, that Loki has the order's log line
+  and Prometheus an exemplar with that trace id, and that the business metrics, the dashboard and the alert rules are
+  in place. CI runs it on every pull request.
 
 ## Alternatives
 
@@ -56,4 +69,8 @@ the logs of every service it touched and the metrics of the services.
 - A service run without the collector (from the IDE, or Compose without the profile) works as usual and only logs
   export warnings. Tests do not export anything.
 - Log lines written before the application context starts (banner, Config Server import) reach the console only.
+- Histogram buckets multiply the number of time series: they are enabled per metric, not for every timer.
+- The dashboard and the alert rules change through git. Edits of the dashboard in the UI are for experiments and have
+  to be exported to the JSON file. The alerts have no contact point: they are visible in Grafana only.
+- The outcome `upstream_error` of the checkout is any technical failure, the order database included.
 - `hibernate.show_sql` is gone: it printed past the logger and broke the JSON logs; the SQL is in the trace.

@@ -1,0 +1,184 @@
+# Grafana Unified Alerting rules. Every rule is a pipeline: A - instant Prometheus query, B - reduce to one number
+# per series, C - threshold (the alert condition). Without traffic the queries return nothing: this is not a problem,
+# hence noDataState: OK. There is no contact point: the states are visible in Alerting -> Alert rules.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: nanomarket
+    folder: nanoMarket
+    interval: 1m
+    rules:
+      - uid: nanomarket-high-5xx-rate
+        title: High HTTP 5xx error ratio
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.service_name }} answers more than 5% of requests with 5xx'
+          description: 'Current ratio: {{ humanizePercentage $values.B.Value }} over the last 2 minutes.'
+          __dashboardUid__: nanomarket-overview
+          __panelId__: '9'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              editorMode: code
+              # "or 0 * ..." gives 0 to a service without errors: the alert resolves as soon as the errors stop
+              expr: >-
+                (sum by (service_name) (rate(http_server_requests_seconds_count{outcome="SERVER_ERROR"}[2m]))
+                or 0 * sum by (service_name) (rate(http_server_requests_seconds_count[2m])))
+                / clamp_min(sum by (service_name) (rate(http_server_requests_seconds_count[2m])), 1e-9)
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [ 0.05 ] }
+
+      - uid: nanomarket-high-checkout-p95
+        title: Slow checkout (p95)
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Checkout p95 latency is above 1 second'
+          description: 'Current p95: {{ humanizeDuration $values.B.Value }} over the last 2 minutes.'
+          __dashboardUid__: nanomarket-overview
+          __panelId__: '4'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              editorMode: code
+              expr: histogram_quantile(0.95, sum by (le) (rate(order_checkout_duration_seconds_bucket[2m])))
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              # the quantile is NaN while there are no checkouts
+              settings: { mode: replaceNN, replaceWithValue: 0 }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [ 1.0 ] }
+
+      - uid: nanomarket-cb-open
+        title: Circuit breaker is open
+        condition: C
+        for: 30s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'A circuit breaker is open: calls to a service are rejected with 503'
+          description: 'The dashboard panel shows which service is not called.'
+          __dashboardUid__: nanomarket-overview
+          __panelId__: '12'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              editorMode: code
+              expr: max(resilience4j_circuitbreaker_state{state="open"})
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [ 0 ] }
+
+      - uid: nanomarket-stock-fail-spike
+        title: Spike of stock reservation failures
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 10 stock reservations failed within 2 minutes'
+          description: 'Failed reservations: {{ humanize $values.B.Value }}. Buyers compete for a product that is running out, or carts contain deleted products.'
+          __dashboardUid__: nanomarket-overview
+          __panelId__: '6'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              editorMode: code
+              expr: sum(increase(stock_reservation_failed_total[2m]))
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [ 10 ] }

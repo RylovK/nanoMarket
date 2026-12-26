@@ -66,7 +66,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 ---
 
-## Этап 1. Observability: OpenTelemetry + Grafana LGTM (≈1–2 недели)
+## Этап 1. Observability: OpenTelemetry + Grafana LGTM ✅
 
 Делаем раньше Kafka: на следующих этапах всё асинхронное сразу будет видно в трейсах.
 - `spring-boot-starter-opentelemetry` (Boot 4) во всех сервисах, экспорт по OTLP в **OTel Collector**. Collector раздаёт данные в **Tempo**, **Prometheus** и **Loki**, всё смотрим в **Grafana**. Для старта хватит образа `grafana/otel-lgtm`, на этапе k8s разносим компоненты по отдельности.
@@ -83,7 +83,7 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 **Прогресс** (решения в ADR 0008):
 - **1.1 Трейсы, логи, LGTM.** ✅ Модуль `Observability` подключён ко всем сервисам. Один OTLP-эндпоинт на трейсы, метрики и логи, `grafana/otel-lgtm` в профиле `observability`. Logback → OTel appender, JSON-логи (ECS), SQL-спаны (`datasource-micrometer`). Без шума: трейс начинается только с входящего запроса, `/actuator` и `/eureka` не наблюдаются. Критерий «готово» проверяет `scripts/e2e.sh` (с `GRAFANA_URL`) в CI.
-- **1.2 Метрики и дашборды.** Бизнес-метрики, exemplars, дашборды и алерты (provisioning), k6.
+- **1.2 Метрики и дашборды.** ✅ Бизнес-метрики `orders_created_total`, `order_checkout_duration_seconds` (по `outcome`), `stock_reservation_failed_total` (по `reason`); таймер длительности саги появится на Этапе 2. Бакеты гистограмм (p50/p95/p99) и OTLP exemplars: из метрики в трейс Tempo. Дашборд `nanoMarket Overview & Checkout` и 4 алерта (provisioning из `docker/grafana/`). Нагрузка: `docker compose run --rm k6` (профиль `loadtest`), включая гонку за последний товар. Метрики, exemplars, дашборд и алерты проверяет `scripts/e2e.sh` в CI.
 
 ---
 
@@ -312,4 +312,4 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 - «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), память диалога в Cassandra, RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
 - «деплой в Kubernetes через Helm и операторы».
 
-**Порядок работы:** Этап 0 закрыт, идёт Этап 1 (1.1 сделан, дальше 1.2). Шаги идут ветками и PR (связанные шаги можно объединять в один PR), коммиты только по команде.
+**Порядок работы:** Этапы 0 и 1 закрыты, дальше Этап 2 (Kafka и сага). Шаги идут ветками и PR (связанные шаги можно объединять в один PR), коммиты только по команде.

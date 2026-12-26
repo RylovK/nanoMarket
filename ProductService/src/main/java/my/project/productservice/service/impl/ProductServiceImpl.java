@@ -1,5 +1,7 @@
 package my.project.productservice.service.impl;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import my.project.productservice.crud.AbstractEntityService;
 import my.project.productservice.dto.ProductAvailabilityDTO;
@@ -33,17 +35,34 @@ public class ProductServiceImpl
         extends AbstractEntityService<Product, ProductRequest, ProductRequest, ProductResponse, ProductFilter>
         implements ProductService {
 
+    private static final String RESERVATION_FAILED_METRIC = "stock.reservation.failed";
+    private static final String REASON_TAG = "reason";
+    private static final String REASON_OUT_OF_STOCK = "out_of_stock";
+    private static final String REASON_NOT_FOUND = "not_found";
+
     private final ProductRepository productRepository;
     private final BrandRepository brandRepository;
     private final CategoryRepository categoryRepository;
+    private final Counter outOfStockReservations;
+    private final Counter notFoundReservations;
 
     public ProductServiceImpl(ProductRepository productRepository, BrandRepository brandRepository,
                               CategoryRepository categoryRepository, ProductMapper productMapper,
-                              ProductValidator productValidator) {
+                              ProductValidator productValidator, MeterRegistry meterRegistry) {
         super(Product.class, productRepository, productMapper, productValidator);
         this.productRepository = productRepository;
         this.brandRepository = brandRepository;
         this.categoryRepository = categoryRepository;
+        // registered at startup, so that 0 is exported before the first failure: Prometheus increase() would miss it otherwise
+        this.outOfStockReservations = failedReservationCounter(meterRegistry, REASON_OUT_OF_STOCK);
+        this.notFoundReservations = failedReservationCounter(meterRegistry, REASON_NOT_FOUND);
+    }
+
+    private static Counter failedReservationCounter(MeterRegistry meterRegistry, String reason) {
+        return Counter.builder(RESERVATION_FAILED_METRIC)
+                .description("Rejected stock reservations")
+                .tag(REASON_TAG, reason)
+                .register(meterRegistry);
     }
 
     @Override
@@ -77,9 +96,11 @@ public class ProductServiceImpl
         for (ProductReservationRequest request : sorted) {
             if (productRepository.decreaseStock(request.productId(), request.quantity()) == 0) {
                 if (!productRepository.existsById(request.productId())) {
+                    notFoundReservations.increment();
                     throw notFound(request.productId());
                 }
                 log.warn("Not enough stock to reserve {} of product {}", request.quantity(), request.productId());
+                outOfStockReservations.increment();
                 // the exception rolls back the products already decreased in this transaction
                 throw new OutOfStockException("Not enough stock for product " + request.productId());
             }

@@ -1,6 +1,6 @@
 # Shared by every Config Server client (app-specific files override these values).
 # Hosts default to docker-compose service names; override via env vars to run a service from the IDE,
-# e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5433.
+# e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5434.
 # Secrets (DB_USER/DB_PASSWORD, REDIS_PASSWORD, MINIO_*) have no defaults: compose passes them from .env.
 # Observability: every service depends on the observability module, which brings the OpenTelemetry setup.
 spring:
@@ -45,6 +45,15 @@ management:
         step: 15s
         # timers in seconds (milliseconds by default), as Prometheus conventions expect: http_server_requests_seconds
         base-time-unit: seconds
+  metrics:
+    distribution:
+      # Histogram buckets (off by default) let Prometheus compute p50/p95/p99 with histogram_quantile and carry
+      # OTLP exemplars per bucket: a trace_id that leads from a latency graph to the trace in Tempo.
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
+        order.checkout.duration: true
+        jdbc.query: true
   endpoints:
     web:
       exposure:

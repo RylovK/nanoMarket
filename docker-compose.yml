@@ -1,4 +1,5 @@
-# Profiles: infra (databases and storage), apps (Spring services), observability (Grafana LGTM).
+# Profiles: infra (databases and storage), apps (Spring services), observability (Grafana LGTM),
+# loadtest (k6, never started with the shop: run it by hand, see the k6 service).
 # COMPOSE_PROFILES in .env selects them, so a plain `docker compose up --build` starts the whole shop.
 # Infrastructure only, e.g. to run the services from the IDE: docker compose --profile infra up -d
 
@@ -34,7 +35,7 @@ services:
       ORDER_DB_USER: ${ORDER_DB_USER:?set it in .env, see .env.example}
       ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD:?set it in .env, see .env.example}
     ports:
-      - "5433:5432"
+      - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       # Since Postgres 18 the image keeps data in /var/lib/postgresql/<major>/docker (PGDATA),
       # so the volume is mounted one level up: after a major upgrade the old cluster stays next to the new one.
@@ -129,6 +130,10 @@ services:
       - "4318:4318" # OTLP HTTP: for a service started from the IDE, OTEL_HOST=localhost
     volumes:
       - lgtm_data:/data
+      # our dashboard and alert rules, next to the ones built into the image (single files: the directories stay visible)
+      - ./docker/grafana/provisioning/dashboards/nanomarket.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/nanomarket.yaml:ro
+      - ./docker/grafana/dashboards:/otel-lgtm/nanomarket-dashboards:ro
+      - ./docker/grafana/provisioning/alerting/nanomarket-alerts.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/nanomarket-alerts.yaml:ro
     healthcheck:
       # the image's start script creates the file once every component answers its readiness check
       test: [ "CMD-SHELL", "test -f /tmp/ready" ]
@@ -254,6 +259,21 @@ services:
     healthcheck:
       <<: *readiness
       test: [ "CMD", "curl", "-fsS", "http://localhost:8072/actuator/health/readiness" ]
+
+  # ---------------------------------------------------------------- loadtest
+  k6:
+    # One-off load test of the running shop: docker compose run --rm k6
+    # VUS and DURATION are optional: VUS=15 DURATION=15s docker compose run --rm k6
+    image: grafana/k6:2.4.0
+    profiles: [ loadtest ]
+    environment:
+      BASE_URL: http://gateway-server:8072
+      VUS: ${VUS:-20}
+      DURATION: ${DURATION:-45s}
+    command: [ "run", "/scripts/k6-checkout.js" ]
+    volumes:
+      - ./scripts:/scripts:ro
+    networks: [ backend ]
 
 volumes:
   postgres_data:

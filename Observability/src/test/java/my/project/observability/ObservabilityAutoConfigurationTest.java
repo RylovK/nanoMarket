@@ -3,6 +3,11 @@ package my.project.observability;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import io.micrometer.observation.ObservationPredicate;
+import io.micrometer.registry.otlp.ExemplarContextProvider;
+import io.micrometer.registry.otlp.OtlpMeterRegistry;
+import io.micrometer.registry.otlp.OtlpMetricsSender;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
@@ -10,7 +15,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration;
+import org.springframework.boot.micrometer.metrics.autoconfigure.export.otlp.OtlpMetricsExportAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.autoconfigure.MicrometerTracingAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.autoconfigure.otlp.OtlpExemplarsAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.OpenTelemetryTracingAutoConfiguration;
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SdkTracerProviderBuilderCustomizer;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetrySdkAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -87,6 +98,49 @@ class ObservabilityAutoConfigurationTest {
         contextRunner
                 .withBean(Sampler.class, Sampler::alwaysOn)
                 .run(context -> assertThat(context).hasSingleBean(SdkTracerProviderBuilderCustomizer.class));
+    }
+
+    @Test
+    void linksOtlpMetricsToTheActiveSpanWithExemplars() {
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(
+                        OpenTelemetrySdkAutoConfiguration.class,
+                        OpenTelemetryTracingAutoConfiguration.class,
+                        MicrometerTracingAutoConfiguration.class,
+                        OtlpExemplarsAutoConfiguration.class,
+                        MetricsAutoConfiguration.class,
+                        OtlpMetricsExportAutoConfiguration.class))
+                // the registry also publishes when the context closes: nothing must reach the network
+                .withBean(OtlpMetricsSender.class, () -> _ -> { })
+                .withPropertyValues(
+                        "management.opentelemetry.otlp.endpoint=http://localhost:4318",
+                        "management.otlp.metrics.export.step=10m",
+                        "management.tracing.sampling.probability=1.0")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(OtlpMeterRegistry.class);
+                    assertThat(context).hasSingleBean(ExemplarContextProvider.class);
+                    var exemplars = context.getBean(ExemplarContextProvider.class);
+                    var tracer = context.getBean(Tracer.class);
+
+                    assertThat(exemplars.getExemplarContext()).isNull();
+
+                    // an incoming request: IncomingRequestSampler drops root spans of any other kind
+                    var span = tracer.spanBuilder().name("http post /api/v1/orders").kind(Span.Kind.SERVER).start();
+                    try (var ignored = tracer.withSpan(span)) {
+                        assertThat(span.context().sampled()).isTrue();
+                        assertThat(span.context().traceId()).matches("[0-9a-f]{32}");
+                        assertThat(span.context().spanId()).matches("[0-9a-f]{16}");
+
+                        var exemplar = exemplars.getExemplarContext();
+                        assertThat(exemplar).isNotNull();
+                        assertThat(exemplar.getTraceId()).isEqualTo(span.context().traceId());
+                        assertThat(exemplar.getSpanId()).isEqualTo(span.context().spanId());
+                    } finally {
+                        span.end();
+                    }
+
+                    assertThat(exemplars.getExemplarContext()).isNull();
+                });
     }
 
     @Test
