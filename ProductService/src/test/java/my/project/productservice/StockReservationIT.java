@@ -1,5 +1,6 @@
 package my.project.productservice;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.exception.EntityNotFoundException;
 import my.project.productservice.exception.OutOfStockException;
@@ -7,6 +8,7 @@ import my.project.productservice.repository.ProductRepository;
 import my.project.productservice.service.ProductService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
@@ -27,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * of several products, no deadlocks between orders that list the same products in a different order.
  */
 @SpringBootTest
+@AutoConfigureMetrics(export = false) // an in-memory registry: @SpringBootTest records no metrics by default
 @Import({TestcontainersConfiguration.class, TestData.class})
 class StockReservationIT {
 
@@ -39,9 +42,13 @@ class StockReservationIT {
     @Autowired
     private TestData testData;
 
+    @Autowired
+    private MeterRegistry meterRegistry;
+
     @Test
     void concurrentOrdersNeverOversell() throws Exception {
         long productId = testData.product(10);
+        double failedBefore = failedReservations("out_of_stock");
 
         // 50 buyers want 1 item each at the same moment, but only 10 items are in stock
         List<Boolean> results = runConcurrently(50, buyer -> () -> {
@@ -55,6 +62,7 @@ class StockReservationIT {
 
         assertThat(results).filteredOn(reserved -> reserved).hasSize(10);
         assertThat(stock(productId)).isZero();
+        assertThat(failedReservations("out_of_stock") - failedBefore).isEqualTo(40.0);
     }
 
     @Test
@@ -94,13 +102,22 @@ class StockReservationIT {
 
     @Test
     void unknownProductIsNotFoundRatherThanOutOfStock() {
+        double failedBefore = failedReservations("not_found");
+
         assertThatThrownBy(() -> productService.reserveProducts(List.of(new ProductReservationRequest(-1L, 1))))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessage("Product -1 not found");
+
+        assertThat(failedReservations("not_found") - failedBefore).isEqualTo(1.0);
     }
 
     private int stock(long productId) {
         return productRepository.findById(productId).orElseThrow().getQuantity();
+    }
+
+    /** The counter lives as long as the shared context: tests compare its values before and after. */
+    private double failedReservations(String reason) {
+        return meterRegistry.counter("stock.reservation.failed", "reason", reason).count();
     }
 
     /** Starts all tasks at the same moment (a latch), waits for them and returns their results. */

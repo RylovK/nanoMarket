@@ -3,7 +3,7 @@
 # Needs only bash and curl. Start the shop first: docker compose up --build -d --wait
 #   ./scripts/e2e.sh                         # against http://localhost:8072
 #   BASE_URL=http://host:8072 ./scripts/e2e.sh
-#   GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # also check the order's trace and logs (profile observability)
+#   GRAFANA_URL=http://localhost:3000 ./scripts/e2e.sh   # also check traces, logs, metrics (profile observability)
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8072}"
@@ -11,6 +11,7 @@ GRAFANA_URL="${GRAFANA_URL:-}"
 API="$BASE_URL/api/v1"
 RUN_ID="$(date +%s)"          # unique names: brands and products must be unique, the script can run many times
 CUSTOMER_ID="$RUN_ID"         # the cart id is the customer id
+SECOND_CUSTOMER_ID=$((CUSTOMER_ID + 1))
 
 STATUS=""
 BODY=""
@@ -94,6 +95,10 @@ expect_status 200 "add 2 items to the cart"
 post_json /carts/update "{\"cartId\":$CUSTOMER_ID,\"productId\":$PRODUCT_ID,\"quantity\":10}"
 expect_status 409 "adding more than in stock is rejected"
 
+# a cart does not reserve anything: 4 items fit while 5 are in stock, but not after the first customer's order
+post_json /carts/update "{\"cartId\":$SECOND_CUSTOMER_ID,\"productId\":$PRODUCT_ID,\"quantity\":4}"
+expect_status 200 "add 4 items to the second customer's cart"
+
 # --- order
 # The order request starts the trace itself (W3C traceparent, sampled): its id is known without reading it from
 # the response, and the gateway continues it like a trace coming from a browser or another service.
@@ -119,11 +124,16 @@ echo "ok   cart cleared"
 post_json /orders "{\"customerId\":$CUSTOMER_ID}"
 expect_status 422 "an order from an empty cart is rejected"
 
+post_json /orders "{\"customerId\":$SECOND_CUSTOMER_ID}"
+expect_status 409 "the second customer's order is rejected: 4 items wanted, 3 left"
+
 request GET "/orders/$ORDER_ID"
 expect_status 200 "read the order"
 
 # --- observability: the order is one trace across the services, and its logs are found by the trace id
-# Grafana proxies the queries to its datasources (Tempo, Loki); export is batched, so wait a few seconds.
+# Its metrics are exported too, with exemplars that lead to the same trace.
+# Grafana proxies the queries to its datasources (Tempo, Loki, Prometheus); export is batched (metrics: every 15 s),
+# so wait a few seconds.
 if [ -n "$GRAFANA_URL" ]; then
     # grafana_until DESCRIPTION PATTERN PATH [curl args...]: waits until the response contains PATTERN
     grafana_until() {
@@ -141,6 +151,37 @@ if [ -n "$GRAFANA_URL" ]; then
         grafana_until "trace $TRACE_ID has spans of $service" "\"stringValue\":\"$service\""             "tempo/api/v2/traces/$TRACE_ID"
     done
     grafana_until "logs of the order are found in Loki by the trace id" "Order $ORDER_ID created"         "loki/loki/api/v1/query_range" --data-urlencode "query={service_name=\"order-service\"} | trace_id=\"$TRACE_ID\""         --data-urlencode "since=15m"
+
+    # metric_until DESCRIPTION PROMQL: waits until the query returns at least one series
+    metric_until() {
+        grafana_until "$1" '"value":\[' "prometheus/api/v1/query" --data-urlencode "query=$2"
+    }
+    metric_until "orders_created_total counts the order" 'orders_created_total > 0'
+    for outcome in success empty_cart insufficient_stock; do
+        metric_until "checkout duration is recorded with outcome $outcome" \
+            "order_checkout_duration_seconds_count{outcome=\"$outcome\"} > 0"
+    done
+    # only a lost race for the stock increments it (see scripts/k6-checkout.js): here it is enough that it is exported
+    metric_until "stock_reservation_failed_total is exported" \
+        'stock_reservation_failed_total{reason="out_of_stock"} >= 0'
+    metric_until "checkout duration has histogram buckets, not only +Inf" \
+        'order_checkout_duration_seconds_bucket{le!="+Inf"}'
+    grafana_until "exemplar of the checkout duration leads to trace $TRACE_ID" "\"trace_id\":\"$TRACE_ID\"" \
+        "prometheus/api/v1/query_exemplars" --data-urlencode "query=order_checkout_duration_seconds_bucket" \
+        --data-urlencode "start=$((RUN_ID - 60))" --data-urlencode "end=$((RUN_ID + 900))"
+
+    # --- the dashboard and the alert rules provisioned from docker/grafana
+    # grafana_has DESCRIPTION PATTERN PATH
+    grafana_has() {
+        BODY="$(curl -sS "$GRAFANA_URL/api/$3" || true)"
+        STATUS="Grafana"
+        grep -q "$2" <<<"$BODY" || fail "$1"
+        echo "ok   $1"
+    }
+    grafana_has "the dashboard is provisioned" '"uid":"nanomarket-overview"' dashboards/uid/nanomarket-overview
+    for rule in nanomarket-high-5xx-rate nanomarket-high-checkout-p95 nanomarket-cb-open nanomarket-stock-fail-spike; do
+        grafana_has "alert rule $rule is provisioned" "\"uid\":\"$rule\"" v1/provisioning/alert-rules
+    done
 fi
 
 echo "PASSED: order $ORDER_ID"

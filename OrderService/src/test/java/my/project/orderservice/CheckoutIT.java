@@ -3,11 +3,14 @@ package my.project.orderservice;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import my.project.orderservice.repository.OrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
@@ -35,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@AutoConfigureMetrics(export = false) // an in-memory registry: @SpringBootTest records no metrics by default
 @Import(TestcontainersConfiguration.class)
 class CheckoutIT {
 
@@ -60,6 +64,13 @@ class CheckoutIT {
     @Autowired
     private CircuitBreakerRegistry circuitBreakers;
 
+    @Autowired
+    private MeterRegistry meterRegistry;
+
+    /** The meters live as long as the shared context: tests compare their values before and after. */
+    private double ordersCreatedBefore;
+    private Map<String, Long> checkoutsBefore;
+
     /** Every test uses its own customer (= cart id), so the orders of different tests do not mix. */
     private final long customerId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
 
@@ -67,6 +78,12 @@ class CheckoutIT {
     void closeCircuitBreakers() {
         // the failure tests must not open a circuit breaker for the following tests
         circuitBreakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
+    }
+
+    @BeforeEach
+    void rememberMetrics() {
+        ordersCreatedBefore = ordersCreated();
+        checkoutsBefore = checkoutsByOutcome();
     }
 
     @Test
@@ -91,6 +108,8 @@ class CheckoutIT {
                         """, true, false)));
         services.verify(1, deleteRequestedFor(urlEqualTo(cartPath())));
         assertThat(orderRepository.findByCustomerId(customerId)).hasSize(1);
+        assertThat(ordersCreated() - ordersCreatedBefore).isEqualTo(1.0);
+        assertCheckoutRecorded("success");
     }
 
     @Test
@@ -101,6 +120,8 @@ class CheckoutIT {
 
         services.verify(0, postRequestedFor(urlEqualTo("/api/v1/stocks/reserve")));
         assertThat(orderRepository.findByCustomerId(customerId)).isEmpty();
+        assertNoOrderCounted();
+        assertCheckoutRecorded("empty_cart");
     }
 
     @Test
@@ -113,6 +134,8 @@ class CheckoutIT {
         services.verify(0, postRequestedFor(urlEqualTo("/api/v1/stocks/reserve")));
         services.verify(0, deleteRequestedFor(urlEqualTo(cartPath())));
         assertThat(orderRepository.findByCustomerId(customerId)).isEmpty();
+        assertNoOrderCounted();
+        assertCheckoutRecorded("insufficient_stock");
     }
 
     @Test
@@ -134,6 +157,8 @@ class CheckoutIT {
                 .contains("Not enough stock for product 1");
         services.verify(0, deleteRequestedFor(urlEqualTo(cartPath())));
         assertThat(orderRepository.findByCustomerId(customerId)).isEmpty();
+        assertNoOrderCounted();
+        assertCheckoutRecorded("insufficient_stock");
     }
 
     @Test
@@ -146,6 +171,9 @@ class CheckoutIT {
         // resilience4j.retry maxAttempts = 3: the read is idempotent, so it is retried
         services.verify(3, getRequestedFor(urlEqualTo("/api/v1/stocks/availability/1")));
         services.verify(0, postRequestedFor(urlEqualTo("/api/v1/stocks/reserve")));
+        assertNoOrderCounted();
+        // one checkout, however many retries it took
+        assertCheckoutRecorded("upstream_error");
     }
 
     @Test
@@ -160,6 +188,29 @@ class CheckoutIT {
         services.verify(1, postRequestedFor(urlEqualTo("/api/v1/stocks/reserve")));
         services.verify(0, deleteRequestedFor(urlEqualTo(cartPath())));
         assertThat(orderRepository.findByCustomerId(customerId)).isEmpty();
+        assertNoOrderCounted();
+        assertCheckoutRecorded("upstream_error");
+    }
+
+    private void assertNoOrderCounted() {
+        assertThat(ordersCreated() - ordersCreatedBefore).isZero();
+    }
+
+    /** The test recorded exactly one checkout, with the given outcome. */
+    private void assertCheckoutRecorded(String expected) {
+        assertThat(checkoutsBefore).containsKey(expected);
+        assertThat(checkoutsByOutcome()).allSatisfy((outcome, count) ->
+                assertThat(count - checkoutsBefore.get(outcome)).as(outcome)
+                        .isEqualTo(outcome.equals(expected) ? 1 : 0));
+    }
+
+    private double ordersCreated() {
+        return meterRegistry.get("orders.created").counter().count();
+    }
+
+    private Map<String, Long> checkoutsByOutcome() {
+        return meterRegistry.get("order.checkout.duration").timers().stream()
+                .collect(Collectors.toMap(timer -> timer.getId().getTag("outcome"), Timer::count));
     }
 
     private MvcTestResult createOrder() {

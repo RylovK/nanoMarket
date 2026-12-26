@@ -1,0 +1,13 @@
+# Dashboards of this repository, next to the ones built into the otel-lgtm image (grafana-dashboards.yaml).
+# UI edits are allowed for experiments, but they live only in the Grafana database: export the JSON to keep them.
+apiVersion: 1
+
+providers:
+  - name: nanoMarket
+    folder: nanoMarket
+    type: file
+    allowUiUpdates: true
+    # above 10 s Grafana polls the files: change events do not reach a container through a Docker Desktop bind mount
+    updateIntervalSeconds: 15
+    options:
+      path: /otel-lgtm/nanomarket-dashboards

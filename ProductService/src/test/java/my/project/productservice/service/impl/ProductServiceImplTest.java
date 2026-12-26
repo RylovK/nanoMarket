@@ -1,5 +1,8 @@
 package my.project.productservice.service.impl;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.exception.EntityNotFoundException;
 import my.project.productservice.exception.OutOfStockException;
@@ -8,17 +11,19 @@ import my.project.productservice.repository.BrandRepository;
 import my.project.productservice.repository.CategoryRepository;
 import my.project.productservice.repository.ProductRepository;
 import my.project.productservice.validator.ProductValidator;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
@@ -37,8 +42,22 @@ class ProductServiceImplTest {
     @Mock
     private ProductValidator productValidator;
 
-    @InjectMocks
+    private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+
     private ProductServiceImpl service;
+
+    @BeforeEach
+    void createService() {
+        service = new ProductServiceImpl(productRepository, brandRepository, categoryRepository, productMapper,
+                productValidator, meterRegistry);
+    }
+
+    @Test
+    void failureCountersAreExportedBeforeTheFirstFailure() {
+        assertThat(meterRegistry.find("stock.reservation.failed").counters())
+                .extracting(counter -> counter.getId().getTag("reason"), Counter::count)
+                .containsExactlyInAnyOrder(tuple("out_of_stock", 0.0), tuple("not_found", 0.0));
+    }
 
     @Test
     void reservesProductsInIdOrder() {
@@ -54,6 +73,7 @@ class ProductServiceImplTest {
         inOrder.verify(productRepository).decreaseStock(1L, 2);
         inOrder.verify(productRepository).decreaseStock(2L, 3);
         inOrder.verify(productRepository).decreaseStock(3L, 1);
+        assertThat(failedReservations()).isZero();
     }
 
     @Test
@@ -63,6 +83,8 @@ class ProductServiceImplTest {
 
         assertThatThrownBy(() -> service.reserveProducts(List.of(new ProductReservationRequest(1L, 5))))
                 .isInstanceOf(OutOfStockException.class);
+        assertThat(failedReservations("out_of_stock")).isEqualTo(1);
+        assertThat(failedReservations()).isEqualTo(1);
     }
 
     @Test
@@ -73,6 +95,8 @@ class ProductServiceImplTest {
         assertThatThrownBy(() -> service.reserveProducts(List.of(new ProductReservationRequest(1L, 5))))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessage("Product 1 not found");
+        assertThat(failedReservations("not_found")).isEqualTo(1);
+        assertThat(failedReservations()).isEqualTo(1);
     }
 
     @Test
@@ -86,6 +110,8 @@ class ProductServiceImplTest {
 
         // product 2 is not touched; already decreased products are rolled back by the transaction (see StockReservationIT)
         verify(productRepository, never()).decreaseStock(2L, 1);
+        assertThat(failedReservations("out_of_stock")).isEqualTo(1);
+        assertThat(failedReservations()).isEqualTo(1);
     }
 
     @Test
@@ -94,5 +120,14 @@ class ProductServiceImplTest {
 
         assertThatThrownBy(() -> service.getProductAvailability(1L))
                 .isInstanceOf(EntityNotFoundException.class);
+    }
+
+    private double failedReservations(String reason) {
+        return meterRegistry.counter("stock.reservation.failed", "reason", reason).count();
+    }
+
+    /** Failures with any reason. */
+    private double failedReservations() {
+        return meterRegistry.find("stock.reservation.failed").counters().stream().mapToDouble(Counter::count).sum();
     }
 }
