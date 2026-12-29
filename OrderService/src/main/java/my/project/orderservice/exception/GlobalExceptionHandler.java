@@ -3,11 +3,13 @@ package my.project.orderservice.exception;
 import jakarta.persistence.EntityNotFoundException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.kafka.KafkaException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -51,6 +53,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InsufficientStockException.class)
     public ProblemDetail handleInsufficientStock(InsufficientStockException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(OrderStatusConflictException.class)
+    public ProblemDetail handleStatusConflict(OrderStatusConflictException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    /** The saga (or another request) changed the order at the same moment. */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ProblemDetail handleConcurrentChange(OptimisticLockingFailureException ex) {
+        log.warn("Concurrent change: {}", ex.getMessage());
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The order was changed concurrently, try again.");
+    }
+
+    /** The checkout could not hand the order over to Kafka. The order stays PENDING and is cancelled by the timeout. */
+    @ExceptionHandler(KafkaException.class)
+    public ProblemDetail handleMessagingFailure(KafkaException ex) {
+        log.error("Message was not sent", ex);
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                "Order processing is temporarily unavailable, try again later.");
     }
 
     /** The circuit breaker is open: the other service failed too often recently, so it is not called at all. */

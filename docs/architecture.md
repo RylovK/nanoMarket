@@ -15,7 +15,7 @@ flowchart TB
     subgraph services[Business services]
         product["Product Service :8081<br/>catalogue, images, stock"]
         cart["Cart Service :8082<br/>carts"]
-        order["Order Service :8083<br/>checkout, orders"]
+        order["Order Service :8083<br/>checkout, orders, saga orchestrator"]
     end
 
     subgraph infra[Infrastructure, compose profile infra]
@@ -23,6 +23,8 @@ flowchart TB
         orderdb[("Postgres: order_db<br/>role order_service")]
         redis[("Redis")]
         minio[("MinIO, S3 API")]
+        kafka{{"Kafka :9092, KRaft<br/>inventory.commands, inventory.events, order.events"}}
+        console["Redpanda Console :8085"]
     end
 
     client -->|"HTTP /api/v1/**"| gateway
@@ -31,8 +33,13 @@ flowchart TB
     gateway -->|"lb://order-service"| order
 
     cart -->|"GET /api/v1/stocks/availability/{id}"| product
-    order -->|"GET /api/v1/stocks/availability/{id}<br/>POST /api/v1/stocks/reserve"| product
-    order -->|"GET, DELETE /api/v1/carts/{id}"| cart
+    order -->|"GET /api/v1/stocks/availability/{id}"| product
+    order -->|"GET /api/v1/carts/{id}"| cart
+
+    order <-->|"commands, order events /<br/>inventory events"| kafka
+    product <-->|"inventory events /<br/>commands"| kafka
+    kafka -->|"order.events"| cart
+    console -.-> kafka
 
     product --> productdb
     product --> minio
@@ -45,6 +52,8 @@ flowchart TB
 - **Service-to-service calls** are HTTP Service Clients (`@HttpExchange` interfaces). The client group name
   is the Eureka service id, Spring Cloud LoadBalancer resolves it to an instance. Each call goes through
   a `*Gateway` bean with Resilience4j `@Retry` and `@CircuitBreaker` (see [ADR 0004](adr/0004-synchronous-calls-with-resilience4j.md)).
+- **Messages**: the stock is reserved and released and the cart is cleared over Kafka (see [Checkout](#checkout)).
+  Topic names and message records live in the shared `EventsContracts` module.
 - **Configuration**: every service imports `configserver:` on start; the config files live in
   `ConfigServer/src/main/resources/config` (see [ADR 0003](adr/0003-config-server-and-eureka.md)).
 - **Data**: each service owns its storage, nobody reads another service's database
@@ -66,13 +75,15 @@ flowchart LR
 ```
 
 - **Traces:** Micrometer Observation with the OpenTelemetry bridge. The W3C `traceparent` header goes through the
-  gateway and the HTTP Service Clients, so a checkout is one trace with spans of the gateway, the services, SQL
-  queries (`datasource-micrometer`) and Redis commands. A trace starts only with an incoming request;
+  gateway, the HTTP Service Clients and the Kafka record headers, so a checkout is one trace with spans of the gateway,
+  the services, the saga messages, SQL queries (`datasource-micrometer`) and Redis commands. A trace starts only with
+  an incoming request;
   `/actuator/**` and `/eureka/**` are not observed.
 - **Logs:** JSON (ECS) in the container output, and the same records over OTLP into Loki with `trace_id` and
   `span_id`. In Grafana a trace opens its logs and a log line opens its trace.
 - **Metrics:** Micrometer pushes over OTLP every 15 s: HTTP server and client, JVM, connection pools, SQL queries,
-  Resilience4j, and the business metrics `orders_created_total`, `order_checkout_duration_seconds` (by `outcome`) and
+  Resilience4j, and the business metrics `orders_created_total`, `order_checkout_duration_seconds` (the request, by `outcome`),
+  `order_saga_duration_seconds` (from `PENDING` to `confirmed` or `cancelled`) and
   `stock_reservation_failed_total` (by `reason`). Latency histograms carry exemplars: a point on a graph opens its
   trace in Tempo.
 - **Dashboard and alerts:** `nanoMarket Overview & Checkout` and four alert rules are provisioned from
@@ -84,49 +95,92 @@ See [ADR 0008](adr/0008-opentelemetry-and-grafana-lgtm.md).
 
 `POST /api/v1/orders {customerId}`. The cart id is the customer id.
 
+Order Service checks the cart and the stock over HTTP, saves a `PENDING` order and answers `202 Accepted`.
+The rest is an orchestrated saga over Kafka; the client polls `GET /api/v1/orders/{id}`.
+
 ```mermaid
 sequenceDiagram
     autonumber
     actor C as Client
-    participant G as Gateway
     participant O as Order Service
-    participant CS as Cart Service
+    participant K as Kafka
     participant P as Product Service
-    participant DB as order_db
+    participant CS as Cart Service
 
-    C->>G: POST /api/v1/orders
-    G->>O: POST /api/v1/orders
+    C->>O: POST /api/v1/orders (through the gateway)
     O->>CS: GET /api/v1/carts/{customerId} (retry)
-    alt cart is empty
+    opt cart is empty
         O-->>C: 422 Unprocessable Entity
     end
     loop every cart item
         O->>P: GET /api/v1/stocks/availability/{productId} (retry)
-        P-->>O: quantity, price
     end
-    alt not enough stock
+    opt not enough stock
         O-->>C: 409 Conflict
     end
-    O->>P: POST /api/v1/stocks/reserve (no retry: not idempotent)
+    Note over O: INSERT order, PENDING
+    O->>K: order.events: OrderCreatedEvent
+    O->>K: inventory.commands: ReserveStockCommand
+    O-->>C: 202 Accepted, Location, PENDING
+
+    K->>P: ReserveStockCommand
     Note over P: one transaction, rows locked in id order:<br/>UPDATE product SET quantity = quantity - q<br/>WHERE id = ? AND quantity >= q
-    alt someone bought it first
-        P-->>O: 409, nothing reserved
-        O-->>C: 409 Conflict
+    alt reserved
+        P->>K: inventory.events: StockReservedEvent
+        K->>O: StockReservedEvent
+        Note over O: PENDING → CONFIRMED
+        O->>K: order.events: OrderConfirmedEvent
+        K->>CS: OrderConfirmedEvent
+        Note over CS: clear the cart
+    else someone bought it first
+        P->>K: inventory.events: StockReservationFailedEvent
+        K->>O: StockReservationFailedEvent
+        Note over O: PENDING → CANCELLED, failureReason
+        O->>K: order.events: OrderCancelledEvent
+        Note over CS: ignored, the cart is kept
     end
-    O->>CS: DELETE /api/v1/carts/{customerId} (retry)
-    O->>DB: INSERT order and items
-    O-->>C: 200 order
 ```
 
+Cancelling a confirmed order compensates the reservation:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Client
+    participant O as Order Service
+    participant K as Kafka
+    participant P as Product Service
+
+    C->>O: PUT /api/v1/orders/{id} "CANCELLED", or DELETE
+    Note over O: CONFIRMED → CANCELLED (DELETED)
+    O->>K: inventory.commands: ReleaseStockCommand
+    O->>K: order.events: OrderCancelledEvent
+    O-->>C: 200 order (204 for DELETE)
+    K->>P: ReleaseStockCommand
+    Note over P: return the stock
+    P->>K: inventory.events: StockReleasedEvent
+    K->>O: StockReleasedEvent
+```
+
+- **Two styles.** Order Service orchestrates the reservation with commands and replies (`inventory.commands`,
+  `inventory.events`). `order.events` are facts for anyone interested: Cart Service reacts to them on its own.
+- **Ordering.** The record key is always the order id, so the messages of one order stay in one partition.
+- **Timeout.** An order that is `PENDING` for more than 5 minutes is cancelled. If its reservation succeeds
+  after that, the stock is released at once.
+- **Duplicates** are skipped by event id: a `processed_events` table in Postgres, keys with a TTL of 7 days in Redis.
+- **Failures.** A message is retried 3 times and then moved to `<topic>.dlt`; an unreadable one goes there at once.
+  While Product Service is down, its commands wait in Kafka.
+
 A neighbour that is down or answers 5xx gives the client 502; while its circuit breaker is open, 503.
+If Kafka does not accept the messages, the answer is 503 too, and the timeout cancels the saved order.
 
 ## Known limitations
 
 These are deliberate for now and are solved in later stages of the [roadmap](../plan/ROADMAP.md):
 
-- **No distributed transaction.** If clearing the cart or saving the order fails after the reservation,
-  the stock stays reserved without an order. Stage 2 replaces the synchronous checkout with a saga and
-  compensations, Stage 3 adds a transactional outbox.
+- **Dual write.** A service commits to its database and then sends to Kafka. If it crashes in between, the message is
+  lost: a `PENDING` order is still cancelled by the timeout, but a lost `ReleaseStockCommand` leaves the stock reserved
+  and a lost `OrderConfirmedEvent` leaves the cart full. Stage 3 closes the gap with a transactional outbox.
 - **No authentication.** `customerId` and `cartId` come from the client. Stage 6 takes the customer from a JWT
   issued by Keycloak.
 - **Image links are internal** (`http://minio:9000/...`) and the bucket is private: the links need presigned URLs

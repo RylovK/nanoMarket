@@ -9,6 +9,9 @@ spring:
       # no default: comes from .env via docker compose (or from the IDE run configuration)
       password: ${REDIS_PASSWORD}
       timeout: 60000
+  kafka:
+    consumer:
+      group-id: cart-service
 
   http:
     clients:

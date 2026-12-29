@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test of a running shop through the gateway: product -> image -> cart -> order.
+# Smoke test of a running shop through the gateway: product -> image -> cart -> order (a saga over Kafka) -> cancellation.
 # Needs only bash and curl. Start the shop first: docker compose up --build -d --wait
 #   ./scripts/e2e.sh                         # against http://localhost:8072
 #   BASE_URL=http://host:8072 ./scripts/e2e.sh
@@ -44,6 +44,16 @@ expect_status() {
 # the first "key":value of the JSON body (no jq needed for these flat checks)
 json_value() {
     grep -o "\"$1\":\"\{0,1\}[^,\"}]*" <<<"$BODY" | head -n 1 | sed 's/^[^:]*:"\{0,1\}//'
+}
+
+# poll_until DESCRIPTION PATTERN PATH: repeats GET until the body contains PATTERN (the effect of a Kafka message)
+poll_until() {
+    for _ in $(seq 1 60); do
+        request GET "$3"
+        [ "$STATUS" = 200 ] && grep -q "$2" <<<"$BODY" && { echo "ok   $1"; return 0; }
+        sleep 0.5
+    done
+    fail "$1: not reached within 30 s"
 }
 
 echo "Waiting for the gateway routes at $BASE_URL ..."
@@ -107,19 +117,32 @@ TRACE_ID="$(od -An -N16 -tx1 /dev/urandom | tr -d '
 SPAN_ID="$(od -An -N8 -tx1 /dev/urandom | tr -d ' 
 ')"
 request POST /orders -H 'Content-Type: application/json' -H "traceparent: 00-$TRACE_ID-$SPAN_ID-01"     -d "{\"customerId\":$CUSTOMER_ID}"
-expect_status 200 "place the order"
-[ "$(json_value status)" = CREATED ] || fail "order status is not CREATED"
+expect_status 202 "the order is accepted"
+[ "$(json_value status)" = PENDING ] || fail "order status is not PENDING"
 [ "$(json_value total)" = 200.00 ] || fail "order total is not 200.00"
 ORDER_ID="$(json_value id)"
+
+# the stock is reserved asynchronously: order-service -> Kafka -> product-service -> Kafka -> order-service
+ORDER_STATUS=PENDING
+for _ in $(seq 1 60); do
+    request GET "/orders/$ORDER_ID"
+    [ "$STATUS" = 200 ] || fail "read the order: expected HTTP 200, got $STATUS"
+    ORDER_STATUS="$(json_value status)"
+    [ "$ORDER_STATUS" = PENDING ] || break
+    sleep 0.5
+done
+case "$ORDER_STATUS" in
+    CONFIRMED) echo "ok   the saga confirmed the order" ;;
+    PENDING) fail "order $ORDER_ID is still PENDING after 30 s: is product-service consuming inventory.commands? (topics: http://localhost:8085)" ;;
+    *) fail "order $ORDER_ID is $ORDER_STATUS instead of CONFIRMED, see failureReason" ;;
+esac
 
 request GET "/products/$PRODUCT_ID"
 expect_status 200 "read the product"
 [ "$(json_value quantity)" = 3 ] || fail "stock is not 3 after the order"
 echo "ok   stock decreased from 5 to 3"
 
-request GET "/carts/$CUSTOMER_ID"
-grep -q '"items":{}' <<<"$BODY" || fail "the cart was not cleared"
-echo "ok   cart cleared"
+poll_until "cart cleared by OrderConfirmedEvent" '"items":{}' "/carts/$CUSTOMER_ID"
 
 post_json /orders "{\"customerId\":$CUSTOMER_ID}"
 expect_status 422 "an order from an empty cart is rejected"
@@ -127,8 +150,11 @@ expect_status 422 "an order from an empty cart is rejected"
 post_json /orders "{\"customerId\":$SECOND_CUSTOMER_ID}"
 expect_status 409 "the second customer's order is rejected: 4 items wanted, 3 left"
 
-request GET "/orders/$ORDER_ID"
-expect_status 200 "read the order"
+# --- cancellation: the saga compensates the reservation
+request PUT "/orders/$ORDER_ID" -H 'Content-Type: application/json' -d '"CANCELLED"'
+expect_status 200 "cancel the order"
+[ "$(json_value status)" = CANCELLED ] || fail "order status is not CANCELLED"
+poll_until "stock returned from 3 to 5 after the cancellation" '"quantity":5[,}]' "/products/$PRODUCT_ID"
 
 # --- observability: the order is one trace across the services, and its logs are found by the trace id
 # Its metrics are exported too, with exemplars that lead to the same trace.
@@ -150,6 +176,11 @@ if [ -n "$GRAFANA_URL" ]; then
     for service in gateway-server order-service cart-service product-service; do
         grafana_until "trace $TRACE_ID has spans of $service" "\"stringValue\":\"$service\""             "tempo/api/v2/traces/$TRACE_ID"
     done
+    # the messages of the saga belong to the same trace: its context travels in the Kafka record headers
+    for topic in inventory.commands inventory.events order.events; do
+        grafana_until "the trace continues through Kafka topic $topic" "\"name\":\"$topic process\"" \
+            "tempo/api/v2/traces/$TRACE_ID"
+    done
     grafana_until "logs of the order are found in Loki by the trace id" "Order $ORDER_ID created"         "loki/loki/api/v1/query_range" --data-urlencode "query={service_name=\"order-service\"} | trace_id=\"$TRACE_ID\""         --data-urlencode "since=15m"
 
     # metric_until DESCRIPTION PROMQL: waits until the query returns at least one series
@@ -161,6 +192,8 @@ if [ -n "$GRAFANA_URL" ]; then
         metric_until "checkout duration is recorded with outcome $outcome" \
             "order_checkout_duration_seconds_count{outcome=\"$outcome\"} > 0"
     done
+    metric_until "saga duration is recorded with outcome confirmed" \
+        'order_saga_duration_seconds_count{outcome="confirmed"} > 0'
     # only a lost race for the stock increments it (see scripts/k6-checkout.js): here it is enough that it is exported
     metric_until "stock_reservation_failed_total is exported" \
         'stock_reservation_failed_total{reason="out_of_stock"} >= 0'

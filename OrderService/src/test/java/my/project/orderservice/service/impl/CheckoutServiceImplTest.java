@@ -11,6 +11,7 @@ import my.project.orderservice.entity.OrderEntity;
 import my.project.orderservice.exception.EmptyCartException;
 import my.project.orderservice.exception.InsufficientStockException;
 import my.project.orderservice.exception.ServiceUnavailableException;
+import my.project.orderservice.service.OrderSagaService;
 import my.project.orderservice.service.OrderService;
 import my.project.orderservice.service.ProductReservationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.kafka.KafkaException;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -30,6 +32,8 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -43,17 +47,21 @@ class CheckoutServiceImplTest {
     private ProductReservationService productReservationService;
     @Mock
     private OrderService orderService;
+    @Mock
+    private OrderSagaService orderSagaService;
 
     private final MockClock clock = new MockClock();
     private final MeterRegistry meterRegistry = new SimpleMeterRegistry(SimpleConfig.DEFAULT, clock);
 
     private final OrderEntity orderEntity = new OrderEntity(CUSTOMER_ID);
+    private final OrderDTO created = new OrderDTO(UUID.randomUUID(), CUSTOMER_ID, BigDecimal.TEN,
+            OrderEntity.Status.PENDING, null, List.of());
 
     private CheckoutServiceImpl service;
 
     @BeforeEach
     void createService() {
-        service = new CheckoutServiceImpl(productReservationService, orderService, meterRegistry);
+        service = new CheckoutServiceImpl(productReservationService, orderService, orderSagaService, meterRegistry);
     }
 
     @Test
@@ -65,8 +73,7 @@ class CheckoutServiceImplTest {
 
     @Test
     void createsOrderAndTimesTheWholeCheckout() {
-        var created = new OrderDTO(UUID.randomUUID(), CUSTOMER_ID, BigDecimal.TEN, OrderEntity.Status.CREATED, List.of());
-        when(productReservationService.checkStockAndReserveProducts(REQUEST)).thenAnswer(_ -> {
+        when(productReservationService.buildPendingOrder(REQUEST)).thenAnswer(_ -> {
             clock.add(Duration.ofMillis(200));
             return orderEntity;
         });
@@ -74,13 +81,17 @@ class CheckoutServiceImplTest {
             clock.add(Duration.ofMillis(100));
             return created;
         });
+        doAnswer(_ -> {
+            clock.add(Duration.ofMillis(50));
+            return null;
+        }).when(orderSagaService).start(created);
 
         assertThat(service.placeOrder(REQUEST)).isSameAs(created);
 
         assertThat(ordersCreated()).isEqualTo(1);
         assertOnlyOutcome("success");
         assertThat(meterRegistry.get("order.checkout.duration").tag("outcome", "success").timer()
-                .totalTime(TimeUnit.MILLISECONDS)).isEqualTo(300);
+                .totalTime(TimeUnit.MILLISECONDS)).isEqualTo(350);
     }
 
     @Test
@@ -102,7 +113,7 @@ class CheckoutServiceImplTest {
     @Test
     void recordsDatabaseFailureAsUpstreamError() {
         var failure = new DataAccessResourceFailureException("Connection refused");
-        when(productReservationService.checkStockAndReserveProducts(REQUEST)).thenReturn(orderEntity);
+        when(productReservationService.buildPendingOrder(REQUEST)).thenReturn(orderEntity);
         when(orderService.createOrder(orderEntity)).thenThrow(failure);
 
         assertThatThrownBy(() -> service.placeOrder(REQUEST)).isSameAs(failure);
@@ -111,12 +122,25 @@ class CheckoutServiceImplTest {
         assertOnlyOutcome("upstream_error");
     }
 
-    private void assertReservationFailureIsRecorded(RuntimeException failure, String outcome) {
-        when(productReservationService.checkStockAndReserveProducts(REQUEST)).thenThrow(failure);
+    @Test
+    void recordsKafkaFailureAsUpstreamError() {
+        var failure = new KafkaException("Broker is down");
+        when(productReservationService.buildPendingOrder(REQUEST)).thenReturn(orderEntity);
+        when(orderService.createOrder(orderEntity)).thenReturn(created);
+        doThrow(failure).when(orderSagaService).start(created);
 
         assertThatThrownBy(() -> service.placeOrder(REQUEST)).isSameAs(failure);
 
-        verifyNoInteractions(orderService);
+        assertThat(ordersCreated()).isZero();
+        assertOnlyOutcome("upstream_error");
+    }
+
+    private void assertReservationFailureIsRecorded(RuntimeException failure, String outcome) {
+        when(productReservationService.buildPendingOrder(REQUEST)).thenThrow(failure);
+
+        assertThatThrownBy(() -> service.placeOrder(REQUEST)).isSameAs(failure);
+
+        verifyNoInteractions(orderService, orderSagaService);
         assertThat(ordersCreated()).isZero();
         assertOnlyOutcome(outcome);
     }

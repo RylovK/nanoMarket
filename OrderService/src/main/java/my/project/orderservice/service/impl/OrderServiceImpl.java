@@ -44,26 +44,4 @@ public class OrderServiceImpl implements OrderService {
                 .map(orderMapper::toOrderDTO)
                 .collect(Collectors.toList());
     }
-
-    @Override
-    @Transactional
-    public OrderDTO updateOrderStatus(UUID orderId, OrderEntity.Status newStatus) {
-        OrderEntity orderEntity = orderRepository.findById(orderId)
-                .orElseThrow(() -> new OrderNotFoundException(orderId));
-        orderEntity.setStatus(newStatus);
-        //TODO: add logic for statuses processing(message sending?)
-        return orderMapper.toOrderDTO(orderRepository.save(orderEntity));
-    }
-
-    @Override
-    @Transactional
-    public boolean deleteOrder(UUID orderId) {
-        return orderRepository.findById(orderId)
-                .map(orderEntity -> {
-                    orderEntity.setStatus(OrderEntity.Status.DELETED);
-                    orderRepository.save(orderEntity);
-                    return true;
-                })
-                .orElse(false);
-    }
 }

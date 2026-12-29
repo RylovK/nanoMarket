@@ -7,7 +7,7 @@ task of the shop, and the project grows stage by stage towards Kafka, observabil
 (see [Roadmap](#roadmap)).
 
 **Stack:** Java 25, Spring Boot 4.2, Spring Cloud 2026.0 (Config Server, Eureka, Gateway, LoadBalancer,
-HTTP Service Clients), Resilience4j, Spring Data JPA, Liquibase, MapStruct, PostgreSQL, Redis, MinIO,
+HTTP Service Clients), Apache Kafka (KRaft), Redpanda Console, Resilience4j, Spring Data JPA, Liquibase, MapStruct, PostgreSQL, Redis, MinIO,
 OpenTelemetry, Grafana LGTM (Tempo, Prometheus, Loki), k6, Docker Compose, Testcontainers, WireMock, JaCoCo,
 GitHub Actions.
 
@@ -25,8 +25,12 @@ flowchart TB
         gateway --> order[Order Service]
         order -->|cart| cart
         cart -->|stock| product
-        order -->|stock, reservation| product
+        order -->|stock| product
     end
+
+    order <-->|"saga: commands, events"| kafka{{Kafka}}
+    kafka <-->|reservation| product
+    kafka -->|order confirmed| cart
 
     product --> productdb[(Postgres<br/>product_db)]
     product --> minio[(MinIO<br/>images)]
@@ -38,8 +42,8 @@ flowchart TB
 |---|---|---|
 | Gateway Server | 8072 | Single entry point, routes `/api/v1/**` to the services |
 | Product Service | 8081 | Catalogue (products, brands, categories), images, stock and its reservation |
-| Cart Service | 8082 | Shopping carts in Redis, checks stock when an item is added |
-| Order Service | 8083 | Checkout: builds the order from the cart, reserves the stock, clears the cart |
+| Cart Service | 8082 | Shopping carts in Redis, checks stock when an item is added, clears the cart of a confirmed order |
+| Order Service | 8083 | Checkout: builds the order from the cart and runs the saga that reserves or releases the stock over Kafka |
 | Config Server | 8071 | Configuration of all services (`ConfigServer/src/main/resources/config`) |
 | Eureka Server | 8070 | Service registry |
 
@@ -70,10 +74,13 @@ docker compose run --rm k6        # load test: checkouts and flash sales, watch 
   (`{service_name="order-service"}`), Prometheus for metrics; a trace links to its logs and back.
 - Load test: 20 virtual users for 45 seconds by default, e.g. `docker compose run --rm -e VUS=50 -e DURATION=2m k6`
   for more. The flash sales make users race for the last items, so the alert about failed stock reservations fires.
+- Placing an order answers `202` with a `PENDING` order; poll `GET /api/v1/orders/{id}` until it is `CONFIRMED` or `CANCELLED`.
+- Redpanda Console: `http://localhost:8085` (Kafka topics, messages with headers, consumer groups).
 - Eureka dashboard: `http://localhost:8070`, MinIO console: `http://localhost:9001`.
-- Compose profiles (`COMPOSE_PROFILES` in `.env`): `infra` (Postgres, Redis, MinIO), `apps` (the Spring services),
+- Compose profiles (`COMPOSE_PROFILES` in `.env`): `infra` (Postgres, Redis, MinIO, Kafka, Redpanda Console), `apps` (the Spring services),
   `observability` (Grafana LGTM); `loadtest` (k6) is only run by hand. Infrastructure only, to run the services from the IDE:
-  `docker compose --profile infra up -d` (add `--profile observability` and `OTEL_HOST=localhost` for telemetry).
+  `docker compose --profile infra up -d` (Kafka is then at `localhost:9094`: `KAFKA_BOOTSTRAP_SERVERS=localhost:9094`; add `--profile observability` and
+  `OTEL_HOST=localhost` for telemetry).
 - The databases start empty; after a Postgres major upgrade recreate them with `docker compose down -v`.
 
 Tests (Docker must be running):
@@ -82,7 +89,7 @@ Tests (Docker must be running):
 ./mvnw verify
 ```
 
-Unit tests and integration tests on Testcontainers (Postgres, Redis, MinIO; the images are taken from
+Unit tests and integration tests on Testcontainers (Postgres, Redis, MinIO, Kafka; the images are taken from
 `docker-compose.yml`) with WireMock in place of the neighbouring services. Coverage report:
 `<module>/target/site/jacoco/index.html`.
 
@@ -105,6 +112,15 @@ Stage 1: observability.
 - business metrics of the checkout and latency histograms with exemplars that lead from a graph to the trace;
 - a Grafana dashboard and alert rules provisioned from git, a k6 load test with flash sales;
 - all of it except the load test is checked by the end-to-end test in CI.
+
+Stage 2: Kafka, in progress. Step 2.1 is done:
+
+- the checkout is a saga: the order is accepted as `PENDING` and confirmed once the stock is reserved over Kafka;
+  cancelling it or a timeout returns the stock;
+- the cart is cleared by the `OrderConfirmedEvent`, the Order Service does not call it for that;
+- idempotent consumers, retries and dead-letter topics; a trace continues through Kafka.
+
+Next, step 2.2: e-mail notifications, catalogue events, Kafka panels in Grafana.
 
 ## Roadmap
 

@@ -3,11 +3,11 @@ package my.project.productservice.service.impl;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import my.project.events.StockItem;
 import my.project.productservice.crud.AbstractEntityService;
 import my.project.productservice.dto.ProductAvailabilityDTO;
 import my.project.productservice.dto.ProductFilter;
 import my.project.productservice.dto.ProductRequest;
-import my.project.productservice.dto.ProductReservationRequest;
 import my.project.productservice.dto.ProductResponse;
 import my.project.productservice.entity.Brand;
 import my.project.productservice.entity.Category;
@@ -88,24 +88,34 @@ public class ProductServiceImpl
 
     @Override
     @Transactional
-    public void reserveProducts(List<ProductReservationRequest> reservationRequests) {
-        // A fixed lock order (by product id) prevents deadlocks between concurrent multi-product reservations
-        List<ProductReservationRequest> sorted = reservationRequests.stream()
-                .sorted(Comparator.comparing(ProductReservationRequest::productId))
-                .toList();
-        for (ProductReservationRequest request : sorted) {
-            if (productRepository.decreaseStock(request.productId(), request.quantity()) == 0) {
-                if (!productRepository.existsById(request.productId())) {
+    public void reserveProducts(List<StockItem> items) {
+        List<StockItem> sorted = inLockOrder(items);
+        for (StockItem item : sorted) {
+            if (productRepository.decreaseStock(item.productId(), item.quantity()) == 0) {
+                if (!productRepository.existsById(item.productId())) {
                     notFoundReservations.increment();
-                    throw notFound(request.productId());
+                    throw notFound(item.productId());
                 }
-                log.warn("Not enough stock to reserve {} of product {}", request.quantity(), request.productId());
+                log.warn("Not enough stock to reserve {} of product {}", item.quantity(), item.productId());
                 outOfStockReservations.increment();
                 // the exception rolls back the products already decreased in this transaction
-                throw new OutOfStockException("Not enough stock for product " + request.productId());
+                throw new OutOfStockException("Not enough stock for product " + item.productId());
             }
         }
         log.info("Reserved products: {}", sorted);
+    }
+
+    @Override
+    @Transactional
+    public void releaseProducts(List<StockItem> items) {
+        List<StockItem> sorted = inLockOrder(items);
+        for (StockItem item : sorted) {
+            if (productRepository.increaseStock(item.productId(), item.quantity()) == 0) {
+                log.warn("Cannot return {} of product {} to the stock: the product does not exist",
+                        item.quantity(), item.productId());
+            }
+        }
+        log.info("Released products: {}", sorted);
     }
 
     @Override
@@ -117,6 +127,13 @@ public class ProductServiceImpl
         product.addImage(productImage); // saved by cascade
         log.info("Image for {} uploaded successfully", product.getName());
         return mapper.toResponse(productRepository.save(product));
+    }
+
+    /** A fixed lock order (by product id) prevents deadlocks between concurrent multi-product reservations and releases. */
+    private static List<StockItem> inLockOrder(List<StockItem> items) {
+        return items.stream()
+                .sorted(Comparator.comparing(StockItem::productId))
+                .toList();
     }
 
     private void setReferences(ProductRequest request, Product entity) {

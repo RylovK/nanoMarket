@@ -1,7 +1,7 @@
 package my.project.productservice;
 
 import io.micrometer.core.instrument.MeterRegistry;
-import my.project.productservice.dto.ProductReservationRequest;
+import my.project.events.StockItem;
 import my.project.productservice.exception.EntityNotFoundException;
 import my.project.productservice.exception.OutOfStockException;
 import my.project.productservice.repository.ProductRepository;
@@ -53,7 +53,7 @@ class StockReservationIT {
         // 50 buyers want 1 item each at the same moment, but only 10 items are in stock
         List<Boolean> results = runConcurrently(50, buyer -> () -> {
             try {
-                productService.reserveProducts(List.of(new ProductReservationRequest(productId, 1)));
+                productService.reserveProducts(List.of(new StockItem(productId, 1)));
                 return true;
             } catch (OutOfStockException e) {
                 return false;
@@ -72,8 +72,8 @@ class StockReservationIT {
 
         // the first product is decreased, then the second one fails: the transaction is rolled back
         assertThatThrownBy(() -> productService.reserveProducts(List.of(
-                new ProductReservationRequest(first, 2),
-                new ProductReservationRequest(second, 3))))
+                new StockItem(first, 2),
+                new StockItem(second, 3))))
                 .isInstanceOf(OutOfStockException.class);
 
         assertThat(stock(first)).isEqualTo(5);
@@ -88,9 +88,9 @@ class StockReservationIT {
         // half of the orders list (a, b), the other half (b, a). Without a fixed lock order two such
         // transactions can wait for each other's row lock, and Postgres aborts one with "deadlock detected".
         List<Boolean> results = runConcurrently(40, order -> () -> {
-            List<ProductReservationRequest> items = order % 2 == 0
-                    ? List.of(new ProductReservationRequest(a, 1), new ProductReservationRequest(b, 1))
-                    : List.of(new ProductReservationRequest(b, 1), new ProductReservationRequest(a, 1));
+            List<StockItem> items = order % 2 == 0
+                    ? List.of(new StockItem(a, 1), new StockItem(b, 1))
+                    : List.of(new StockItem(b, 1), new StockItem(a, 1));
             productService.reserveProducts(items);
             return true;
         });
@@ -104,7 +104,7 @@ class StockReservationIT {
     void unknownProductIsNotFoundRatherThanOutOfStock() {
         double failedBefore = failedReservations("not_found");
 
-        assertThatThrownBy(() -> productService.reserveProducts(List.of(new ProductReservationRequest(-1L, 1))))
+        assertThatThrownBy(() -> productService.reserveProducts(List.of(new StockItem(-1L, 1))))
                 .isInstanceOf(EntityNotFoundException.class)
                 .hasMessage("Product -1 not found");
 

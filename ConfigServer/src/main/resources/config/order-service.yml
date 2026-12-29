@@ -10,6 +10,11 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+    # The session ends with the transaction: a request that waits for Kafka or another service holds no connection
+    open-in-view: false
+  kafka:
+    consumer:
+      group-id: order-service
 
   http:
     clients:
@@ -25,6 +30,13 @@ spring:
       cart-service:
         connect-timeout: 2s
         read-timeout: 5s
+
+order:
+  saga:
+    # an order still PENDING after this time is cancelled
+    pending-timeout: 5m
+    # how often the scheduled job looks for such orders
+    timeout-check-delay: 30s
 
 # Resilience4j for calls to other services, applied by the *Gateway beans (@Retry around @CircuitBreaker).
 # No fallbacks: when a call fails, the client gets a ProblemDetail error (502, or 503 while the circuit is open).

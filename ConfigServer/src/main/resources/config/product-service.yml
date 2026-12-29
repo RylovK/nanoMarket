@@ -22,6 +22,9 @@ spring:
         max-page-size: 100
         # Page JSON as {"content": [...], "page": {...}} - a stable format instead of serializing PageImpl
         serialization-mode: via-dto
+  kafka:
+    consumer:
+      group-id: product-service
 
 minio:
   MINIO_ROOT_USER: ${MINIO_ROOT_USER}
