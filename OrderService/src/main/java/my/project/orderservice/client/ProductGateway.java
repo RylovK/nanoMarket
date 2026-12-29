@@ -4,11 +4,9 @@ import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import lombok.RequiredArgsConstructor;
 import my.project.orderservice.dto.ProductAvailabilityDTO;
-import my.project.orderservice.dto.ProductReservationRequest;
 import my.project.orderservice.exception.ServiceUnavailableException;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -30,17 +28,6 @@ public class ProductGateway {
     @CircuitBreaker(name = PRODUCT_SERVICE)
     public ProductAvailabilityDTO getProductAvailability(Long productId) {
         return call(PRODUCT_SERVICE, () -> productClient.getProductAvailability(productId));
-    }
-
-    /**
-     * Not retried: reservation is not idempotent, so a retry after a read timeout could reserve the stock twice.
-     */
-    @CircuitBreaker(name = PRODUCT_SERVICE)
-    public void reserveProducts(List<ProductReservationRequest> reservationRequests) {
-        call(PRODUCT_SERVICE, () -> {
-            productClient.reserveProducts(reservationRequests);
-            return null;
-        });
     }
 
     /**

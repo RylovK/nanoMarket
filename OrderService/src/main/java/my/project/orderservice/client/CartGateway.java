@@ -29,16 +29,6 @@ public class CartGateway {
         return call(CART_SERVICE, () -> cartClient.getCart(cartId));
     }
 
-    /** Retried: deleting a cart is idempotent. */
-    @Retry(name = CART_SERVICE)
-    @CircuitBreaker(name = CART_SERVICE)
-    public void clearCart(Long cartId) {
-        call(CART_SERVICE, () -> {
-            cartClient.clearCart(cartId);
-            return null;
-        });
-    }
-
     /**
      * Spring Cloud LoadBalancer throws {@link IllegalStateException} when Eureka has no instance of the service.
      * It is translated, so the client gets 503 instead of 500 (the circuit breaker still counts it as a failure).

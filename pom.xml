@@ -20,6 +20,7 @@
 
     <modules>
         <module>Observability</module>
+        <module>EventsContracts</module>
         <module>ConfigServer</module>
         <module>EurekaServer</module>
         <module>ProductService</module>
@@ -56,6 +57,11 @@
             <dependency>
                 <groupId>my.project</groupId>
                 <artifactId>observability</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>my.project</groupId>
+                <artifactId>events-contracts</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

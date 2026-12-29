@@ -33,8 +33,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          # caches ~/.m2/repository, keyed by the hash of the pom files
-          cache: maven
+
+      - name: Cache Maven dependencies
+        # shared with the Docker builds of the e2e and images jobs (setup-java's own cache has an internal key)
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          # after a change of the pom files start from the previous repository and download only the difference
+          restore-keys: maven-${{ runner.os }}-
 
       - name: Unit and integration tests
         run: ./mvnw -B -ntp verify
@@ -99,6 +106,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Restore Maven dependencies
+        # saved by the build job; read-only here, so a partial repository never gets into the cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-
+
+      - name: Pass Maven dependencies to the Docker build
+        # copies them into the cache mount of the Dockerfile; without a cache the build downloads them as before
+        run: |
+          mkdir -p ~/.m2/repository
+          docker buildx build --target m2-seed --build-context m2="$HOME/.m2/repository" .
+
       - name: Build and start the shop
         # the same images and compose file as locally; --wait returns when every container is healthy
         run: docker compose up --build --detach --wait --wait-timeout 300
@@ -149,6 +170,20 @@ jobs:
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nanomarket-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
+
+      - name: Restore Maven dependencies
+        # saved by the build job; read-only here, so a partial repository never gets into the cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-
+
+      - name: Pass Maven dependencies to the Docker build
+        # copies them into the cache mount of the Dockerfile; without a cache the build downloads them as before
+        run: |
+          mkdir -p ~/.m2/repository
+          docker buildx build --target m2-seed --build-context m2="$HOME/.m2/repository" .
 
       - uses: docker/login-action@v4
         with:

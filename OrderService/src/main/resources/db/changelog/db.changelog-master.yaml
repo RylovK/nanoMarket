@@ -116,3 +116,53 @@ databaseChangeLog:
             columns:
               - column:
                   name: status
+
+  - changeSet:
+      id: add_order_saga_columns
+      author: Krylov
+      changes:
+        - addColumn:
+            tableName: order_entity
+            columns:
+              - column:
+                  name: version
+                  type: BIGINT
+                  defaultValueNumeric: '0'
+                  constraints:
+                    nullable: false
+              - column:
+                  name: failure_reason
+                  type: VARCHAR(255)
+
+  # CREATED orders reserved their stock synchronously before they were saved: that is CONFIRMED in the saga
+  - changeSet:
+      id: replace_status_created_with_confirmed
+      author: Krylov
+      changes:
+        - update:
+            tableName: order_entity
+            columns:
+              - column:
+                  name: status
+                  value: CONFIRMED
+            where: status = 'CREATED'
+
+  - changeSet:
+      id: create_processed_events_table
+      author: Krylov
+      changes:
+        - createTable:
+            tableName: processed_events
+            remarks: Kafka messages already handled, a redelivered one is skipped
+            columns:
+              - column:
+                  name: event_id
+                  type: UUID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: processed_at
+                  type: TIMESTAMP
+                  constraints:
+                    nullable: false

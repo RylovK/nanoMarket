@@ -103,16 +103,13 @@ class ProductApiIT {
         assertThat(result).bodyJson().extractingPath("$.page.size").isEqualTo(100);
     }
 
+    /** Reservations and releases come over Kafka, see {@link InventoryCommandsIT}. */
     @Test
-    void reservationAboveStockIsConflict() {
+    void readsStockAvailability() {
         long productId = testData.product(1);
 
-        MvcTestResult result = post("/api/v1/stocks/reserve", """
-                [{"productId": %d, "quantity": 2}]
-                """.formatted(productId));
-
-        assertThat(result).hasStatus(HttpStatus.CONFLICT);
         assertThat(mvc.get().uri("/api/v1/stocks/availability/{id}", productId))
+                .hasStatusOk()
                 .bodyJson().extractingPath("$.quantity").isEqualTo(1);
     }
 

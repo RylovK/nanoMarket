@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>my.project</groupId>
+        <artifactId>nano-market</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <!--
+      A library, not a service: topic names and message records shared by the Kafka producers and consumers.
+      The main code is plain Java; the services bring Spring Kafka and Jackson themselves.
+    -->
+    <artifactId>events-contracts</artifactId>
+    <name>EventsContracts</name>
+    <description>Kafka message contracts: topics, commands and events</description>
+
+    <dependencies>
+        <!-- the real JSON serializer and deserializer in the round-trip tests -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- optional in Spring Kafka, so the starter does not bring it -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

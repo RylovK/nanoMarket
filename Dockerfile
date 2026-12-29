@@ -3,15 +3,27 @@
 #   docker build --build-arg MODULE=ProductService -t nanomarket/productservice .
 # The jar is built inside Docker, so a fresh clone needs neither a local JDK nor a prior `./mvnw package`.
 
+# --- 0. CI only: fill the Maven cache mount ---------------------------------------------------------
+# A CI runner starts with an empty cache mount and would download everything from Maven Central, which may
+# answer 429 (rate limit). CI copies its restored ~/.m2/repository into the mount first, see ci.yml:
+#   docker buildx build --target m2-seed --build-context m2=$HOME/.m2/repository .
+# Other builds skip this stage: nothing depends on it.
+FROM maven:3.10.2-eclipse-temurin-25 AS m2-seed
+RUN --mount=type=cache,id=nanomarket-m2,target=/root/.m2 \
+    --mount=type=bind,from=m2,target=/seed \
+    mkdir -p /root/.m2/repository && cp -R /seed/. /root/.m2/repository/
+
 # --- 1. Build the whole reactor ------------------------------------------------------------------
 # This stage does not depend on MODULE: when compose builds all services, BuildKit runs it once
 # and every service image reuses the result.
-FROM eclipse-temurin:25-jdk AS build
+# Maven comes with the image instead of being downloaded by the wrapper;
+# keep its version equal to .mvn/wrapper/maven-wrapper.properties
+FROM maven:3.10.2-eclipse-temurin-25 AS build
 WORKDIR /workspace
 COPY . .
-# The cache mount keeps the Maven wrapper and the dependencies between builds (it is not part of the image)
-RUN --mount=type=cache,target=/root/.m2 \
-    sh ./mvnw -B -ntp package -DskipTests
+# The cache mount keeps the dependencies between builds (it is not part of the image)
+RUN --mount=type=cache,id=nanomarket-m2,target=/root/.m2 \
+    mvn -B -ntp package -DskipTests
 
 # --- 2. Split the jar into layers ------------------------------------------------------------------
 # Dependencies change rarely and the application code changes often: separate layers let Docker

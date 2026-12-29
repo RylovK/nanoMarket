@@ -210,3 +210,22 @@ databaseChangeLog:
               CREATE INDEX idx_product_lower_name
               ON product USING btree (lower(name));
 
+  - changeSet:
+      id: create-processed-events-table
+      author: Krylov
+      changes:
+        - createTable:
+            tableName: processed_events
+            remarks: Kafka messages already handled, a redelivered one is skipped
+            columns:
+              - column:
+                  name: event_id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: processed_at
+                  type: timestamp
+                  constraints:
+                    nullable: false

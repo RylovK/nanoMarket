@@ -20,23 +20,24 @@ observability (логи, метрики, трейсы), Keycloak, Outbox + Debez
 ```
                  Keycloak (OIDC)
                       │ JWT
-Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit) ──► product / cart / order / search / analytics / activity / assistant
+Client ──► Gateway (SCG, OAuth2 RS, Redis rate-limit, /images/** → MinIO)
+              └──► catalog / inventory / order (+ /carts) / search / analytics / activity / assistant
                                                             │
-  product-service ─(outbox→Debezium)─► product.events ───► search-service ──► Elasticsearch (BM25 + dense_vector)
-  assistant-service ─(ChatClient + tools, JWT пользователя)─► search / product / cart / order
+  catalog-service   ─(outbox→Debezium)─► product.events ──┬─► search-service ──► Elasticsearch (витрина ленты + BM25 + dense_vector)
+  inventory-service ─(outbox→Debezium)─► stock.events   ──┘
+  assistant-service ─(ChatClient + tools, JWT пользователя)─► search / catalog / inventory / order
          ├──► Ollama: chat + embeddings (облачная LLM профилем)
          └──► Cassandra/ScyllaDB (память диалога, keyspace assistant)
-  order-service  ─(outbox→Debezium)─► order.events ──┬──► product-service (резерв/компенсация) ─► inventory.events ─► order-service
-                                                     ├──► cart-service (очистка корзины)
-                                                     ├──► notification-service (Mailpit)
-                                                     └──► ClickHouse (Kafka Engine + MV) ◄── analytics-service (отчёты)
+  order-service ─(outbox→Debezium)─┬─► inventory.commands ──► inventory-service (резерв/компенсация) ─► inventory.events ─► order-service
+                                   └─► order.events (факты) ──┬──► notification-service (Mailpit)
+                                                              └──► ClickHouse (Kafka Engine + MV) ◄── analytics-service (отчёты)
   ProductViewed / CartItemAdded / order.events ─┬──► ClickHouse: агрегаты по всем пользователям (OLAP)
                                                 └──► activity-service ──► Cassandra/ScyllaDB: данные одного пользователя (TTL)
   Все сервисы ─OTLP─► OTel Collector ─► Tempo (трейсы) / Prometheus (метрики) / Loki (логи) ─► Grafana
   Kafka (KRaft) + Schema Registry (Avro) + Kafka Connect (Debezium)
 ```
 
-Новые сервисы: **search-service**, **analytics-service**, **activity-service**, **notification-service**, **assistant-service**, плюс модуль **events-contracts** (Avro-схемы).
+Доменные сервисы после рефакторинга Этапа 3: **catalog-service** (переименованный `ProductService` без склада: карточки товаров, фото в MinIO, Redis-кэш), **inventory-service** (склад и резервы под заказы), **order-service** (поглощает `CartService`: корзины и заказы в Postgres + Redis-кэш, `OrderStateMachine`), **notification-service**, **search-service** (единая CQRS-витрина ленты карточек и поиска), **analytics-service**, **activity-service**, **assistant-service**, плюс модуль **events-contracts** (Avro-схемы).
 Eureka и ConfigServer остаются для docker-compose. В k8s их отключаем профилем: там используются Service DNS и ConfigMaps.
 
 ---
@@ -87,60 +88,83 @@ Eureka и ConfigServer остаются для docker-compose. В k8s их от�
 
 ---
 
-## Этап 2. Kafka и событийная архитектура, сага (≈2–3 недели)
+## Этап 2. Kafka, гибридная событийная архитектура и сага ✅
 
-- Kafka в режиме **KRaft** в compose, UI берём Kafka UI или Redpanda Console.
-- Топики (ключ определяет порядок сообщений):
-  - `order.events` (ключ orderId): OrderCreated, OrderConfirmed, OrderCancelled;
-  - `inventory.events` (ключ orderId): StockReserved, StockReservationFailed, StockReleased;
-  - `product.events` (ключ productId, compacted): ProductUpsert, ProductDeleted.
-- **Хореографическая сага** вместо синхронной цепочки в `ProductReservationServiceImpl`:
-  1. `POST /orders` создаёт заказ `PENDING` и отвечает `202` с orderId.
-  2. Product-service резервирует весь заказ одной транзакцией и публикует StockReserved или Failed.
-  3. Order-service переводит заказ в `CONFIRMED` или `CANCELLED`.
-  4. На OrderConfirmed cart-service чистит корзину.
-  5. Отмена заказа освобождает остатки (компенсация).
-- **notification-service** (новый): подписан на order.events и отправляет письма в **Mailpit**.
-- Надёжность:
-  - идемпотентные консьюмеры (таблица `processed_events`);
-  - `DefaultErrorHandler` + DLT, `@RetryableTopic`;
-  - на продюсере `acks=all` и идемпотентность;
-  - понимание consumer group, rebalancing и партиций.
-- Наблюдаемость Kafka: observation на KafkaTemplate и listener (трейс проходит через Kafka), метрика consumer lag.
-- Тесты: Testcontainers Kafka, Awaitility.
+Гибридный паттерн реального e-commerce: **оркестрация ядра заказа** (команды и ответы в `order-service`) + **хореография доменных событий** (бизнес-факты для вторичных сервисов, поиска и аналитики). Код из старой ветки `origin/dev` не переиспользуем.
 
-**Готово, когда:** заказ проходит сагу асинхронно, падение product-service не теряет заказ (после рестарта он доезжает), а при параллельных заказах на последний товар ровно один получает CONFIRMED.
+- Инфраструктура: Apache Kafka в режиме **KRaft** в compose + **Redpanda Console** (`:8085`) для просмотра топиков, заголовков `traceparent` и consumer lag.
+- Общий модуль **EventsContracts** (`events-contracts`): чистые Java `record`-контракты и имена топиков (на Этапе 3.5 переводится на Avro + Schema Registry).
+- Топики саги (ключ `orderId` определяет строгий порядок сообщений внутри партиции):
+  - `inventory.commands`: `ReserveStockCommand`, `ReleaseStockCommand` (команды оркестратора к складу);
+  - `inventory.events`: `StockReservedEvent`, `StockReservationFailedEvent`, `StockReleasedEvent` (ответы склада оркестратору);
+  - `order.events`: `OrderCreatedEvent`, `OrderConfirmedEvent`, `OrderCancelledEvent` (чистые доменные факты для хореографии).
+- **Реализованное ядро саги (2.1 ✅):**
+  1. `POST /api/v1/orders` сохраняет заказ в статусе `PENDING`, публикует `OrderCreatedEvent` и `ReserveStockCommand` и отвечает `202 Accepted`.
+  2. Склад резервирует весь заказ одной транзакцией и отвечает `StockReservedEvent` или `StockReservationFailedEvent` в `inventory.events`.
+  3. `order-service` переводит заказ в `CONFIRMED` или `CANCELLED`, фиксирует таймер `order_saga_duration_seconds`, публикует `OrderConfirmedEvent` / `OrderCancelledEvent` и автоматически компенсирует запоздалые резервы или отмену подтверждённого заказа (`ReleaseStockCommand` → `StockReleasedEvent`).
+  4. Надёжность и наблюдаемость: `acks=all` + идемпотентный продюсер, дедупликация `processed_events`, `DefaultErrorHandler` + `ExponentialBackOff` + DLT (`<topic>.dlt`), сквозной OTel-трейс через заголовки Kafka, тесты на Testcontainers Kafka + Awaitility, обновлённые `scripts/e2e.sh` и `k6`.
+
+> **Перенос в Этап 3:** `notification-service` (Mailpit), события витрины (`product.events`, `stock.events`) и панели consumer lag перенесены в **шаг 3.3**, чтобы строить их сразу поверх чистых DDD-границ `catalog-service`, `inventory-service` и `order-service`.
 
 ---
 
-## Этап 3. Transactional Outbox + Debezium, Schema Registry + Avro (≈2 недели)
+## Этап 3. Рефакторинг бизнес-доменов (DDD), Transactional Outbox + Debezium, Schema Registry + Avro (≈3–4 недели)
 
-- Проблема dual-write: сохранить в БД и отправить в Kafka нельзя атомарно.
-- Решение в два шага. Сначала сам пишешь outbox-таблицу и poller (`@Scheduled`), чтобы понять механику. Потом заменяешь poller на **Debezium** (Kafka Connect, Postgres `wal_level=logical`, Outbox Event Router SMT).
-- Модуль **events-contracts**: Avro-схемы (`.avsc`), классы генерирует `avro-maven-plugin`.
-- **Schema Registry** (Confluent или Apicurio), режим совместимости BACKWARD. Отдельно отрабатываем эволюцию схемы: добавляем поле с default и проверяем, что старый консьюмер продолжает работать.
-- Нюанс Outbox + Avro: payload хранится в outbox как bytea, уже сериализованный Avro-сериализатором. Debezium передаёт его через binary converter. Финальный вариант выбираем при реализации и фиксируем в ADR.
+Перед внедрением CDC/Outbox и жёстких Avro-контрактов выравниваем границы микросервисов по реальным Bounded Context'ам e-commerce (убираем наносервис корзины на голом Redis и разделяем каталог карточек товаров со складом, чтобы покупки не вызывали ложных обновлений карточек в поиске и AI-индексе).
 
-**Готово, когда:** в коде сервисов нет прямых `kafkaTemplate.send` для доменных событий, все события идут через outbox → Debezium, а схемы лежат в Registry.
+**3.1 Консолидация домена покупки в `OrderService` и чистая модель состояния.**
+- Перенос первичного хранения корзин из volatile in-memory Redis (`@RedisHash`) в Postgres `order_db` (таблицы `cart`, `cart_item`, Liquibase): корзина в современном магазине — долгоживущая бизнес-сущность, которую нельзя терять при рестарте или eviction кэша. Redis остаётся как look-aside кэш горячей корзины (и для rate-limiting на Этапе 6).
+- Упразднение отдельного наносервиса `CartService`: маршрут `/api/v1/carts/**` в Gateway переводится на `order-service` (внешний REST API не ломается, исчезает лишняя JVM и синхронный HTTP-хоп на чекауте). Очистка корзины при переходе заказа в `CONFIRMED` выполняется локально в `order-service` в одной транзакции БД.
+- Отказ от rich-логики внутри JPA-сущности: `OrderEntity` остаётся чистой моделью данных, правила переходов выносятся в декларативный компонент `OrderStateMachine`, а лямбдовый `OrderTransitionService` заменяется на плоский и читаемый сервис шагов саги.
+
+**3.2 Разделение Каталога (`CatalogService`) и Склада (`InventoryService`) + быстрые карточки с фото.**
+- Выделение нового микросервиса **`InventoryService`** (`inventory-service`, своя БД `inventory_db` и роль в `docker/postgres/initdb`):
+  - таблицы `inventory_stock` (доступный остаток) и `stock_reservation` (резервы с привязкой к `order_id`, что делает компенсацию естественно идемпотентной);
+  - batch-эндпоинт `GET /api/v1/stocks?productIds=...` для пакетной проверки наличия;
+  - перенос сюда слушателя саги `inventory.commands` → `inventory.events` и бизнес-метрики `stock_reservation_failed_total`.
+- Переименование и очистка `ProductService` → **`CatalogService`** (`catalog-service`, БД `catalog_db`):
+  - удаление складского поля `quantity` из сущности `Product` (каталог отвечает только за карточки товаров, бренды, категории, цены и медиа в MinIO);
+  - быстрая отдача карточек для пролистывания ленты: лёгкий DTO `ProductCardResponse` (с главным превью `thumbnailUrl`), batch-эндпоинт `GET /api/v1/products/cards?ids=...` (убирает N+1 HTTP-запрос из `order-service` при чекауте) и Redis-кэш карточек;
+  - закрытие долга по картинкам MinIO: публичное read-only проксирование `/images/**` через Gateway в MinIO, чтобы ссылки на фото в карточках реально открывались снаружи.
+- Синхронное обновление Maven reactor, ConfigServer, Gateway, Docker Compose, матрицы образов в `.github/workflows/ci.yml`, `scripts/e2e.sh` и `scripts/k6-checkout.js`.
+
+**3.3 События витрины (`product.events`, `stock.events`), `NotificationService` (Mailpit), дашборды Kafka и ADR.**
+- Публикация compacted-топиков для будущей CQRS-витрины:
+  - `product.events` (ключ `productId`, `cleanup.policy=compact`) из `catalog-service`: `ProductUpsertEvent` (карточка + `thumbnailUrl`), `ProductDeletedEvent`;
+  - `stock.events` (ключ `productId`, `cleanup.policy=compact`) из `inventory-service`: `StockUpdatedEvent` (`availableQuantity`, `inStock`).
+- **`notification-service`** (новый): хореографически подписан на `order.events` и отправляет письма о статусе заказа в **Mailpit**.
+- Панели Kafka consumer lag и длительности саги (`order_saga_duration_seconds`) на дашборде и в алертах Grafana; проверка доставки писем через API Mailpit в `scripts/e2e.sh`; фиксация новой доменной архитектуры в ADR 0009.
+
+**3.4 Transactional Outbox (`@Scheduled` poller → Debezium CDC).**
+- Проблема dual-write: сохранить изменения в БД и отправить сообщение в Kafka нельзя атомарно.
+- Решение в два шага в `order-service`, `inventory-service` и `catalog-service`: сначала таблица `outbox_events` и собственный `@Scheduled` poller (чтобы руками пройти механику блокировок и доставки), затем замена poller'а на **Debezium** (Kafka Connect, Postgres `wal_level=logical`, Outbox Event Router SMT).
+
+**3.5 Schema Registry + Avro в `EventsContracts` и эволюция схем.**
+- Перевод модуля **`events-contracts`** с JSON records на Avro-схемы (`.avsc`), генерация классов через `avro-maven-plugin`.
+- **Schema Registry** (Confluent или Apicurio), режим совместимости `BACKWARD`. Отдельно отрабатываем эволюцию схемы: добавляем поле с `default` и проверяем в тесте, что старый консьюмер продолжает работать.
+- Связка Outbox + Avro: payload хранится в outbox как `bytea`, сериализованный Avro-сериализатором, и передаётся Debezium через binary converter (фиксируем в ADR).
+
+**Готово, когда:** домены разделены на `catalog-service`, `inventory-service`, `order-service` (с корзиной в Postgres) и `notification-service` (Mailpit); карточки с фото быстро отдаются через Gateway с кэшем; в коде сервисов нет прямых `kafkaTemplate.send` для команд саги и доменных событий — всё идёт атомарно через outbox → Debezium со схемами в Schema Registry.
 
 ---
 
-## Этап 4. Полнотекстовый поиск: Elasticsearch (≈2 недели)
+## Этап 4. Быстрая витрина ленты и полнотекстовый поиск: Elasticsearch (≈2 недели)
 
-- **search-service** (новый) на Spring Data Elasticsearch. Индекс `products` заполняется из `product.events`: это CQRS read model.
+- **search-service** (новый) на Spring Data Elasticsearch — единая **CQRS Read Model** как для полнотекстового поиска, так и для **мгновенного пролистывания ленты карточек товаров с фото** без походов в Postgres.
+- Индекс `products` асинхронно собирается и обогащается из двух потоков Kafka: `product.events` (название, описание, бренд, категория, цена, `thumbnailUrl`) и `stock.events` (флаг `inStock` / доступность).
 - Маппинг:
   - анализатор `russian` (морфология) и стоп-слова;
   - `edge_ngram` для автодополнения;
-  - `keyword`-поля brand и category для фасетов, `price` для range-фильтра.
+  - `keyword`-поля brand и category для фасетов, `price` для range-фильтра, `inStock` для фильтра наличия, `thumbnailUrl` для рендера карточки в ленте.
 - API:
-  - поиск с fuzziness, подсветкой (highlight) и фасетами (aggregations), сортировкой по релевантности и цене;
+  - быстрая выдача ленты каталога и поиск с fuzziness, подсветкой (highlight), фасетами (aggregations), сортировкой по релевантности, новизне и цене;
   - `/suggest` для автодополнения.
-- Переиндексация без простоя: новый индекс плюс переключение alias. Полная пересборка индекса из product-service.
+- Переиндексация без простоя: новый индекс плюс переключение alias. Полная пересборка индекса из `catalog-service` + `inventory-service`.
 - Векторные поля и гибридный поиск добавляются в этот же индекс на Этапе 7.
-- Gateway маршрутизирует `/api/v1/search/**`. LIKE-поиск в `ProductSpecification` остаётся простым фильтром либо удаляется.
+- Gateway маршрутизирует `/api/v1/search/**`. `LIKE`-поиск в `CatalogService` остаётся только для админки либо удаляется.
 - Тесты: Testcontainers Elasticsearch.
 
-**Готово, когда:** «смартфоны самсунг» находит «Смартфон Samsung …», опечатка «samsng» тоже находит, фасеты считаются, а изменение товара доезжает в поиск через Kafka за секунды.
+**Готово, когда:** лента карточек с фото и флагом `inStock` отдаётся из Elasticsearch за миллисекунды, «смартфоны самсунг» находит «Смартфон Samsung …», опечатка «samsng» тоже находит, фасеты считаются, а изменение карточки или остатка доезжает в витрину через Kafka за секунды.
 
 ---
 
@@ -181,8 +205,8 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 - Keycloak в compose, realm `nanomarket` импортируется из json в репо. Роли CUSTOMER и ADMIN.
 - Gateway работает как OAuth2 Resource Server (проверка JWT), сервисы тоже проверяют JWT (zero trust).
 - Rate limiting по пользователю: Redis `RequestRateLimiter`.
-- `customerId` и `cartId` берём из `sub` токена, а не из запроса. Миграция `customerId Long → UUID` в order и cart (Liquibase).
-- CRUD товаров, брендов и категорий доступен только ADMIN.
+- `customerId` и `cartId` берём из `sub` токена, а не из запроса. Миграция `customerId Long → UUID` в `order_db` (таблицы заказов и корзин, Liquibase).
+- CRUD карточек товаров, брендов и категорий (`catalog-service`) и управление складскими остатками (`inventory-service`) доступны только ADMIN.
 - Межсервисные вызовы идут через client credentials.
 - Тесты: `spring-security-test` (mock JWT) и Testcontainers Keycloak для e2e.
 
@@ -223,11 +247,11 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 - Структурированный ответ (`.entity(...)`): текст плюс список productId, чтобы UI рисовал карточки товаров.
 
 **7.4 Tool calling.**
-- `@Tool`-методы вызывают существующие сервисы через HTTP Service Clients (тот же паттерн, что `HttpClientsConfig` в Cart/Order):
-  - `searchProducts` (hybrid из 7.2);
-  - `getProductDetails` (цена, остаток);
-  - `addToCart`;
-  - `getMyOrders` / `getOrderStatus`.
+- `@Tool`-методы вызывают существующие сервисы через HTTP Service Clients (тот же паттерн, что `HttpClientsConfig` в `OrderService`):
+  - `searchProducts` (hybrid из 7.2, `search-service`);
+  - `getProductDetails` (карточка из `catalog-service` + остаток из `inventory-service`);
+  - `addToCart` (`order-service`);
+  - `getMyOrders` / `getOrderStatus` (`order-service`).
 - Безопасность:
   - JWT пользователя передаётся дальше (token relay);
   - `customerId` никогда не бывает параметром tool: он берётся из security context / `ToolContext` (защита от prompt injection);
@@ -247,7 +271,7 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 **Готово, когда:**
 - «что-нибудь тёплое для бега зимой» в режиме hybrid находит релевантные товары, которые keyword-поиск не находит;
 - ассистент в одном диалоге находит товар, проверяет остаток, кладёт его в корзину текущего пользователя (по JWT) и отвечает «как вернуть товар» по базе знаний со ссылкой на источник;
-- в Tempo виден один трейс gateway → assistant → LLM → tool → product-service, а токены видны на дашборде;
+- в Tempo виден один трейс gateway → assistant → LLM → tool → catalog-service / inventory-service / order-service, а токены видны на дашборде;
 - всё работает офлайн на Ollama и переключается на облачную модель профилем.
 
 ---
@@ -280,13 +304,13 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 
 ## Ключевые файлы, которые затронем
 
-- `docker-compose.yml` (новые профили и сервисы), `ConfigServer/src/main/resources/config/` (конфиги новых сервисов).
-- `OrderService/src/main/java/my/project/orderservice/service/impl/ProductReservationServiceImpl.java`, `OrderServiceImpl.java`, `controller/OrderController.java`: сага.
-- `ProductService/.../service/impl/ProductServiceImpl.java` (резерв → событийный), `repository/specifications/ProductSpecification.java` (поиск).
-- `CartService/.../service/impl/CartServiceImpl.java`, `entity/Cart.java`: очистка по событию, UUID пользователя.
-- `*/src/main/resources/db/changelog/db.changelog-master.yaml`: outbox, `processed_events`, `@Version`, UUID.
-- `SearchService/`: embeddings и гибридный поиск. `AssistantService/` (+ `src/main/resources/knowledge/`), `ConfigServer/src/main/resources/config/assistant-service.yml`: AI-ассистент.
-- Новые модули: `events-contracts/`, `SearchService/`, `AnalyticsService/`, `ActivityService/`, `NotificationService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `observability/`. Документация: `docs/adr/`, `docs/architecture.md`.
+- `docker-compose.yml` (новые профили и сервисы), `ConfigServer/src/main/resources/config/` (конфиги сервисов), `GatewayServer/` (маршруты API и `/images/**` → MinIO).
+- `OrderService/`: консолидация корзины (`cart`, `cart_item` в `order_db` + Redis-кэш, удаление модуля `CartService`), чистая `OrderEntity`, `OrderStateMachine`, оркестрация саги.
+- `CatalogService/` (переименованный `ProductService`): карточки товаров без остатков, `ProductCardResponse` с `thumbnailUrl`, Redis-кэш, публикация `product.events`.
+- `InventoryService/` (новый): остатки `inventory_stock`, резервы `stock_reservation` по `order_id`, консьюмер `inventory.commands`, публикация `inventory.events` и `stock.events`.
+- `*/src/main/resources/db/changelog/db.changelog-master.yaml`: `cart`/`cart_item`, `inventory_stock`/`stock_reservation`, `outbox_events`, `processed_events`, `@Version`, UUID.
+- `SearchService/`: CQRS-витрина ленты карточек и полнотекстового поиска, embeddings и гибридный поиск. `AssistantService/` (+ `src/main/resources/knowledge/`), `ConfigServer/src/main/resources/config/assistant-service.yml`: AI-ассистент.
+- Модули: `EventsContracts/`, `CatalogService/`, `InventoryService/`, `NotificationService/`, `SearchService/`, `AnalyticsService/`, `ActivityService/`, `AssistantService/`, а также `deploy/helm/`, `deploy/k8s/`, `Observability/`. Документация: `docs/adr/`, `docs/architecture.md`.
 
 ## Проверка (сквозная, после каждого этапа)
 
@@ -294,22 +318,23 @@ Cassandra/ScyllaDB быстро отдаёт данные конкретного
 2. `docker compose --profile infra --profile apps --profile observability up -d`, все контейнеры healthy.
 3. E2E-сценарий (`scripts/e2e.sh` расширяется по мере этапов, нагрузка через k6):
    - логин в Keycloak;
-   - ADMIN создаёт товар, товар находится через search;
-   - CUSTOMER спрашивает ассистента, тот находит товар по описанию и добавляет его в корзину;
+   - ADMIN создаёт карточку товара с фото в `catalog-service` и пополняет остаток в `inventory-service`, карточка с фото и `inStock` находится в витрине `search-service`;
+   - CUSTOMER спрашивает ассистента, тот находит товар по описанию и добавляет его в корзину (`order-service`);
    - CUSTOMER оформляет заказ;
    - заказ становится CONFIRMED, корзина пуста, письмо пришло в Mailpit, продажа есть в ClickHouse, просмотр и заказ видны в ленте активности.
-4. В Grafana: один трейс через gateway → order → Kafka → product, логи находятся по traceId, consumer lag ≈ 0, AI-дашборд показывает токены и latency.
+4. В Grafana: один трейс через gateway → order → Kafka → inventory, логи находятся по traceId, consumer lag ≈ 0, AI-дашборд показывает токены и latency.
 5. На Этапе 8 тот же сценарий проходит в k3d.
 
 ## Как это подать в резюме
 
 На каждое решение пишется ADR, схема в `docs/architecture.md` обновляется, README остаётся кратким. В резюме формулируем решённые задачи, а не перечень технологий. Например:
-- «устранил overselling и dual-write через сагу + transactional outbox (Debezium)»;
-- «полнотекстовый поиск с морфологией и фасетами на Elasticsearch, CQRS read model из Kafka»;
+- «провёл DDD-рефакторинг границ микросервисов: разделил каталог карточек (read-heavy, Redis-кэш + MinIO) и складские резервы (write-heavy OLTP), консолидировал корзину и заказы в Postgres с кэшированием»;
+- «устранил overselling и dual-write через оркестрируемую Kafka-сагу с компенсациями + хореографию доменных событий + transactional outbox (Debezium) + Schema Registry (Avro)»;
+- «построил быструю CQRS-витрину ленты карточек и полнотекстового поиска с морфологией и фасетами на Elasticsearch из потоков событий каталога и склада»;
 - «аналитика на ClickHouse с ингестом из Kafka»;
 - «лента активности и недавно просмотренные товары на Cassandra/ScyllaDB из того же потока Kafka: query-first модель, TTL + TWCS, RF=3 / LOCAL_QUORUM»;
 - «сквозная трассировка на OpenTelemetry»;
 - «AI-ассистент на Spring AI: tool calling к микросервисам от имени пользователя (JWT), память диалога в Cassandra, RAG по базе знаний, гибридный поиск BM25 + векторы (RRF) с замером качества, метрики токенов в Grafana»;
 - «деплой в Kubernetes через Helm и операторы».
 
-**Порядок работы:** Этапы 0 и 1 закрыты, дальше Этап 2 (Kafka и сага). Шаги идут ветками и PR (связанные шаги можно объединять в один PR), коммиты только по команде.
+**Порядок работы:** Этапы 0, 1 и 2 закрыты, дальше расширенный Этап 3 (подшаги 3.1 → 3.2 → 3.3 → 3.4 → 3.5). Шаги идут ветками и PR (связанные шаги можно объединять в один PR), коммиты только по команде.

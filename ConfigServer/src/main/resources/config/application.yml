@@ -1,6 +1,6 @@
 # Shared by every Config Server client (app-specific files override these values).
 # Hosts default to docker-compose service names; override via env vars to run a service from the IDE,
-# e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5434.
+# e.g. EUREKA_HOST=localhost DB_HOST=localhost DB_PORT=5434 KAFKA_BOOTSTRAP_SERVERS=localhost:9094.
 # Secrets (DB_USER/DB_PASSWORD, REDIS_PASSWORD, MINIO_*) have no defaults: compose passes them from .env.
 # Observability: every service depends on the observability module, which brings the OpenTelemetry setup.
 spring:
@@ -13,6 +13,38 @@ spring:
       cache:
         # how long the instances of a service are cached (35s by default), an empty list included
         ttl: 5s
+  # Only the modules with spring-boot-starter-kafka use this section, the others ignore it.
+  # Each consumer sets its own spring.kafka.consumer.group-id.
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    producer:
+      # idempotent producer: a retried send does not write the record twice
+      acks: all
+      retries: 3
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        "[enable.idempotence]": true
+    consumer:
+      auto-offset-reset: earliest
+      # the listener container commits offsets after the records are processed
+      enable-auto-commit: false
+      # A record that cannot be deserialized goes to the error handler (and the dead-letter topic)
+      # instead of failing every poll; the delegates do the actual work.
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        "[spring.deserializer.key.delegate.class]": org.apache.kafka.common.serialization.StringDeserializer
+        "[spring.deserializer.value.delegate.class]": org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        # the type header may name only the message contracts (EventsContracts module)
+        "[spring.json.trusted.packages]": my.project.events
+        # keep the type header (removed by default): a record in a dead-letter topic can be replayed only with it
+        "[spring.json.remove.type.headers]": false
+    # spans for sent and received records; the trace context travels in the record headers
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
 
 # Discovery delays are shortened from about a minute to seconds: a started or restarted service becomes visible
 # to its neighbours almost at once. The defaults suit large production registries; here Eureka serves only
@@ -53,6 +85,7 @@ management:
         http.server.requests: true
         http.client.requests: true
         order.checkout.duration: true
+        order.saga.duration: true
         jdbc.query: true
   endpoints:
     web:

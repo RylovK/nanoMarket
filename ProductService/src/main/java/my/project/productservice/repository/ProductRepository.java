@@ -33,4 +33,18 @@ public interface ProductRepository extends BaseEntityRepository<Product> {
              where p.id = :id and p.quantity >= :quantity
             """)
     int decreaseStock(@Param("id") Long id, @Param("quantity") int quantity);
+
+    /**
+     * Atomically returns {@code quantity} items of the product to the stock.
+     *
+     * @return 1 if the stock was increased, 0 if the product does not exist
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Product p
+               set p.quantity = p.quantity + :quantity,
+                   p.updatedAt = local datetime
+             where p.id = :id
+            """)
+    int increaseStock(@Param("id") Long id, @Param("quantity") int quantity);
 }

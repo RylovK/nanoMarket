@@ -58,7 +58,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Orders Created Rate",
-      "description": "Successful checkouts per second.",
+      "description": "Accepted orders per second, before the saga confirms or cancels them.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 4, "y": 1 },
       "fieldConfig": {
@@ -91,7 +91,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Checkout Latency p50 / p95 / p99",
-      "description": "Duration of the whole checkout, whatever its outcome. Click an exemplar (diamond) to open its trace in Tempo.",
+      "description": "Duration of the checkout request, whatever its outcome; the stock is reserved after it, by the saga. Click an exemplar (diamond) to open its trace in Tempo.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 1 },
       "fieldConfig": {
@@ -156,7 +156,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Checkout Rate by Outcome",
-      "description": "empty_cart and insufficient_stock are business rejections. upstream_error is any technical failure: the Cart or Product Service, but also the order database or an unexpected error.",
+      "description": "empty_cart and insufficient_stock are business rejections. upstream_error is any technical failure: the Cart or Product Service, but also the order database, Kafka or an unexpected error.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
       "fieldConfig": {
@@ -418,7 +418,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "Resilience4j Retry Calls",
-      "description": "Calls that went through a retry, by result. *_with_retry means that the first attempt failed. The stock reservation is never retried.",
+      "description": "Calls that went through a retry, by result. *_with_retry means that the first attempt failed.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 27 },
       "fieldConfig": {

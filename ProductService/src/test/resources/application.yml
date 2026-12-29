@@ -13,6 +13,10 @@ spring:
   cloud:
     config:
       enabled: false
+  kafka:
+    listener:
+      # a thread per partition: the tests exercise concurrent commands within one instance
+      concurrency: 3
 
 eureka:
   client:
